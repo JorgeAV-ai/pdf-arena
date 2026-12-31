@@ -344,12 +344,29 @@ static void dibujar_anotaciones(PdfDoc *doc, const PdfObj *pag_dict, Dispositivo
         } else if (pdf_tipo(n_obj) == PDF_DICT) {
             const char *as = pdf_nombre(pdf_dict_get(annot, "AS"));
             if (as) ap = pdf_dict_get(n_obj, as);
+            if (!ap || pdf_tipo(ap) != PDF_STREAM) {
+                const char *v = pdf_nombre(pdf_dict_get(annot, "V"));
+                if (v) ap = pdf_dict_get(n_obj, v);
+            }
             if (!ap || pdf_tipo(ap) != PDF_STREAM) continue;
         } else {
             continue;
         }
         const PdfObj *ap_oc = pdf_dict_get(ap, "OC");
         if (ap_oc && oc_anot_oculto(&ocg, doc, ap_oc)) continue;
+
+        const PdfObj *ca_obj = pdf_dict_get(annot, "CA");
+        double annot_ca = 1.0;
+        if (ca_obj && pdf_tipo(ca_obj) == PDF_NUM) {
+            double v = pdf_num(ca_obj, 1.0);
+            if (isfinite(v)) {
+                if (v < 0.0) annot_ca = 0.0;
+                else if (v > 1.0) annot_ca = 1.0;
+                else annot_ca = v;
+            }
+        }
+        if (annot_ca <= 0.0) continue;
+        const char *annot_bm = pdf_nombre(pdf_dict_get(annot, "BM"));
 
         Rect r, bbox;
         if (!rect_de_array_pdf(pdf_dict_get(annot, "Rect"), &r)) continue;
@@ -416,24 +433,32 @@ static void dibujar_anotaciones(PdfDoc *doc, const PdfObj *pag_dict, Dispositivo
 
         int en_grupo = 0;
         const PdfObj *grp = pdf_dict_get(ap, "Group");
-        if (grp && pdf_tipo(grp) == PDF_DICT && disp->grupo_inicio && disp->grupo_fin) {
-            const char *st = pdf_nombre(pdf_dict_get(grp, "S"));
-            if (!st || strcmp(st, "Transparency") == 0) {
-                const char *bm = pdf_nombre(pdf_dict_get(grp, "BM"));
-                Grupo gr;
-                memset(&gr, 0, sizeof gr);
-                gr.fusion = bm ? bm : "Normal";
-                gr.alfa = 1.0;
+        const char *st = (grp && pdf_tipo(grp) == PDF_DICT)
+                             ? pdf_nombre(pdf_dict_get(grp, "S"))
+                             : NULL;
+        int has_tgrp = (grp && pdf_tipo(grp) == PDF_DICT &&
+                        (!st || strcmp(st, "Transparency") == 0));
+        const char *grp_bm = has_tgrp ? pdf_nombre(pdf_dict_get(grp, "BM")) : NULL;
+        const char *eff_bm = (annot_bm && strcmp(annot_bm, "Normal") != 0)
+                                 ? annot_bm
+                                 : (grp_bm ? grp_bm : "Normal");
+        if ((has_tgrp || annot_ca < 0.999 || (eff_bm && strcmp(eff_bm, "Normal") != 0)) &&
+            disp->grupo_inicio && disp->grupo_fin) {
+            Grupo gr;
+            memset(&gr, 0, sizeof gr);
+            gr.fusion = eff_bm;
+            gr.alfa = annot_ca;
+            gr.caja = r;
+            if (has_tgrp) {
                 gr.aislado = pdf_bool(pdf_dict_get(grp, "I"), 0);
                 gr.knockout = pdf_bool(pdf_dict_get(grp, "K"), 0);
-                gr.caja = r;
                 gr.objeto = ap;
                 gr.bbox_local = bbox;
                 gr.hay_bbox_local = 1;
                 gr.ctm_local = M;
-                disp->grupo_inicio(disp, &gr);
-                en_grupo = 1;
             }
+            disp->grupo_inicio(disp, &gr);
+            en_grupo = 1;
         }
         AEstado ae = contenido_ejecutar_bytes(doc, ap_bytes, n_ap, pdf_dict_get(ap, "Resources"),
                                               disp, disp, NULL);
