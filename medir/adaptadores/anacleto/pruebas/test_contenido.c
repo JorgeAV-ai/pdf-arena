@@ -1714,13 +1714,23 @@ static void prueba_letras_avance_cero(void) {
     size_t off[6];
     memset(off, 0, sizeof off);
     const size_t n_rep = 8192;
-    char *cont = (char *)malloc(n_rep + 128);
+    size_t cap = n_rep + 128;
+    char *cont = (char *)malloc(cap);
     comprueba(&g, cont != NULL, "letras_cero: malloc");
     if (!cont) return;
-    int p = snprintf(cont, n_rep + 128, "BT /F 50 Tf -30 Tc 100 100 Td (");
+    int p = snprintf(cont, cap, "BT /F 50 Tf -30 Tc 100 100 Td (");
+    if (p < 0 || (size_t)p >= cap - n_rep) {
+        free(cont);
+        return;
+    }
     memset(cont + p, 'a', n_rep);
     p += (int)n_rep;
-    p += snprintf(cont + p, 128, ") Tj ET");
+    int q = snprintf(cont + p, cap - (size_t)p, ") Tj ET");
+    if (q < 0 || (size_t)q >= cap - (size_t)p) {
+        free(cont);
+        return;
+    }
+    p += q;
     salida_texto(&s, "%%PDF-1.7\n");
     off[1] = s.n;
     salida_texto(&s, "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");

@@ -1550,7 +1550,7 @@ static void prueba_objstm_entrada_gigante(void) {
 
     // Objeto 10: un array gigante de diccionarios vacios. El 11 es un dict
     // pequeno en el mismo object stream.
-    const size_t VACIOS = 600000;  // > PDF_OBJSTM_OBJ_NODOS_MAX (500000)
+    const size_t VACIOS = 60000;  // > PDF_OBJSTM_OBJ_NODOS_MAX (50000 en pruebas)
     Buf cuerpo = {0};
     b_texto(&cuerpo, "[");
     for (size_t i = 0; i < VACIOS; i++)

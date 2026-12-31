@@ -55,17 +55,20 @@
 #ifdef ANACLETO_PRUEBAS
 // En las pruebas el tope baja: así se puede provocar sin reservar gigabytes.
 #define PDF_DESCOMPRIMIDO_MAX ((size_t)1 << 20)  // bytes de un flujo decodificado
+// Bajo ANACLETO_PRUEBAS el flujo descomprimido se limita a 1 MiB, así que el
+// tope de nodos por entrada también baja para poder provocarlo en ese espacio.
+#define PDF_OBJSTM_OBJ_NODOS_MAX ((size_t)50000)
 #else
 #define PDF_DESCOMPRIMIDO_MAX ((size_t)8 << 30)  // bytes de un flujo decodificado
-#endif
-#define PDF_OBJSTM_BYTES_MAX ((size_t)48 << 20)   // caché LRU de object streams
-#define PDF_OBJSTM_ENTRADAS_MAX 1024
-#define PDF_OBJSTM_HASH 2048  // potencia de 2 >= 2 * PDF_OBJSTM_ENTRADAS_MAX
 // Máximo de PdfObj que se materializan al leer UNA entrada de un object stream.
 // Un objeto legal rara vez pasa de unos miles; un array con decenas de millones
 // de diccionarios vacíos es un ataque de memoria. Si se supera, se descarta el
 // parseo y se deshace la arena (sin retención).
 #define PDF_OBJSTM_OBJ_NODOS_MAX ((size_t)500000)
+#endif
+#define PDF_OBJSTM_BYTES_MAX ((size_t)48 << 20)   // caché LRU de object streams
+#define PDF_OBJSTM_ENTRADAS_MAX 1024
+#define PDF_OBJSTM_HASH 2048  // potencia de 2 >= 2 * PDF_OBJSTM_ENTRADAS_MAX
 #define PDF_SECCIONES_XREF_MAX 256
 #define PDF_PASOS_RESOLVER_MAX 64
 #define PDF_ANCESTROS_MAX ((size_t)4 << 20)
