@@ -256,6 +256,7 @@ typedef struct {
     CMap *cmaps_extra[16];
     int n_cmaps_extra;
     int es_utf16_be;
+    uint8_t cjk_orden;  // 0=ninguno, 1=Japan1, 2=GB1, 3=CNS1, 4=Korea1
     int es_cjk_fallback;
     int es_fallback;
     int es_negrita;
@@ -5632,6 +5633,7 @@ static void fuente_guardada_libre(FuenteGuardada *g) {
     g->cmap = NULL;
     g->to_unicode = NULL;
     g->es_utf16_be = 0;
+    g->cjk_orden = 0;
     g->es_cjk_fallback = 0;
     g->es_fallback = 0;
     g->es_negrita = 0;
@@ -5887,6 +5889,7 @@ static FuenteGuardada *fuente_guardada_de_objeto(DispositivoAnacleto *d, const P
     int es_cjk_fallback = 0;
     int fuente_prestada = 0;
     int es_utf16_be = 0;
+    uint8_t cjk_orden = 0;
     const PdfObj *base_font_obj = pdf_dict_get(obj, "BaseFont");
     const char *base_font_nombre = base_font_obj ? pdf_nombre(base_font_obj) : NULL;
     int std14_idx = es_fallback ? fuente_std14_indice(base_font_nombre) : -1;
@@ -5944,8 +5947,13 @@ static FuenteGuardada *fuente_guardada_de_objeto(DispositivoAnacleto *d, const P
                 ord_buf[cp] = 0;
             }
         }
-        int es_cjk_ord = ord_buf[0] && (strstr(ord_buf, "Japan") || strstr(ord_buf, "Korea") ||
-                                        strstr(ord_buf, "GB") || strstr(ord_buf, "CNS"));
+        if (ord_buf[0]) {
+            if (strstr(ord_buf, "Japan")) cjk_orden = 1;
+            else if (strstr(ord_buf, "GB")) cjk_orden = 2;
+            else if (strstr(ord_buf, "CNS")) cjk_orden = 3;
+            else if (strstr(ord_buf, "Korea")) cjk_orden = 4;
+        }
+        int es_cjk_ord = (cjk_orden != 0);
         if (es_cjk_ord || ((es_utf16_be || to_uni) && !nombre_parece_latino(base_font_nombre))) {
             int slot = strstr(ord_buf, "Japan") ? 0 : (strstr(ord_buf, "Korea") ? 1 : 2);
             if (!d->cjk_intentado[slot]) {
@@ -6083,6 +6091,7 @@ static FuenteGuardada *fuente_guardada_de_objeto(DispositivoAnacleto *d, const P
     memcpy(d->fuentes[idx].cmaps_extra, cmaps_extra, sizeof cmaps_extra);
     d->fuentes[idx].n_cmaps_extra = n_cmaps_extra;
     d->fuentes[idx].es_utf16_be = es_utf16_be;
+    d->fuentes[idx].cjk_orden = cjk_orden;
     d->fuentes[idx].es_cjk_fallback = es_cjk_fallback;
     d->fuentes[idx].es_fallback = es_fallback;
     d->fuentes[idx].es_negrita = es_negrita;
@@ -6810,13 +6819,28 @@ static void texto(void *base, const Texto *t, const Clip *clip) {
             }
             if (fg && (fg->es_cjk_fallback || fg->es_fallback)) {
                 int u_fb = -1;
-                if (fg->es_utf16_be) {
-                    u_fb = (int)cid_val;
-                } else if (fg->to_unicode) {
+                if (fg->to_unicode) {
                     uint32_t uni[4] = {0};
                     int nu = cmap_unicode(fg->to_unicode, raw_cod, uni, 4);
                     if (nu <= 0 && cid_ok) nu = cmap_unicode(fg->to_unicode, cid_val, uni, 4);
                     if (nu > 0) u_fb = (int)uni[0];
+                }
+                if (u_fb < 0 && fg->es_utf16_be) {
+                    if (paso == 4 && i + 3 < t->n) {
+                        uint32_t hi = ((uint32_t)t->cadena[i] << 8) | t->cadena[i + 1];
+                        uint32_t lo = ((uint32_t)t->cadena[i + 2] << 8) | t->cadena[i + 3];
+                        if (hi >= 0xD800u && hi <= 0xDBFFu && lo >= 0xDC00u && lo <= 0xDFFFu)
+                            u_fb = (int)(0x10000u + ((hi - 0xD800u) << 10) + (lo - 0xDC00u));
+                    } else if (paso == 2 && (raw_cod < 0xD800u || raw_cod > 0xDFFFu)) {
+                        u_fb = (int)raw_cod;
+                    }
+                }
+                if (u_fb < 0 && cid_ok && fg->cjk_orden > 0 && fg->cjk_orden < 5) {
+                    static const char *const ord_names[5] = {
+                        NULL, "Japan1", "GB1", "CNS1", "Korea1"
+                    };
+                    uint32_t u_cid = cmap_cid_a_unicode(ord_names[fg->cjk_orden], cid_val);
+                    if (u_cid > 0) u_fb = (int)u_cid;
                 }
                 if (u_fb < 0 && cid_val >= 0x20u) u_fb = (int)cid_val;
                 if (fg->rangos_w || fg->dw != 1000.0) {
