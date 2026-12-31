@@ -442,6 +442,7 @@ typedef struct {
     int has_avg;
     int opaque;         // 1: cubre todo el periodo [xstep,ystep] de forma opaca
     int full_cell;      // 1: bbox cubre al menos [xstep,ystep]
+    uint8_t binary_alpha; // 1: toda muestra evaluada tiene alfa 0 o 1
     Rect bbox;          // normalizada: x0 <= x1, y0 <= y1
     double xstep, ystep;// pasos absolutos (> 0)
     Matriz matrix;      // /Matrix del diccionario del patrón
@@ -3164,8 +3165,7 @@ static void trazo_rep_flush(DispositivoAnacleto *d) {
     if (alpha < 0.0) alpha = 0.0;
     if (alpha > 1.0) alpha = 1.0;
     if (alpha <= 0.0) return;
-    Color c = {d->trazo_rep_color.r, d->trazo_rep_color.g,
-               d->trazo_rep_color.b, (float)alpha};
+    Color c = color_con_alfa(d->trazo_rep_color, alpha);
     Segmento segs[2] = {
         {SEG_MOVER, d->trazo_rep_p0, d->trazo_rep_p0, d->trazo_rep_p0},
         {SEG_LINEA, d->trazo_rep_p1, d->trazo_rep_p1, d->trazo_rep_p1},
@@ -5296,6 +5296,10 @@ static void trazar(void *base, const RutaContenido *r, Color color, double opaci
         clip_todo_rect_alineado(clip, e->ctm)) {
         Color c_rep = color_con_alfa(color, opacidad);
         if (c_rep.a > 0.0f && c_rep.a < 0.999f) {
+            Color c_base_rep = color.a > 0.0f
+                                   ? (Color){color.r / color.a, color.g / color.a,
+                                             color.b / color.a, 1.0f}
+                                   : (Color){0.0f, 0.0f, 0.0f, 1.0f};
             double margen_r = grosor * matriz_escala(e->ctm) * 0.5 + 2.0;
             Rect caja_r = caja_transformada(r->caja, e->ctm);
             if (!rect_vacio_p(caja_r)) {
@@ -5319,9 +5323,9 @@ static void trazar(void *base, const RutaContenido *r, Color color, double opaci
                                 bits_double(d->trazo_rep_clip.x1) == bits_double(clip_r.x1) &&
                                 bits_double(d->trazo_rep_clip.y1) == bits_double(clip_r.y1) &&
                                 matriz_exacta_igual(d->trazo_rep_ctm, e->ctm) &&
-                                fabsf(d->trazo_rep_color.r - c_rep.r) < 1e-6f &&
-                                fabsf(d->trazo_rep_color.g - c_rep.g) < 1e-6f &&
-                                fabsf(d->trazo_rep_color.b - c_rep.b) < 1e-6f;
+                                fabsf(d->trazo_rep_color.r - c_base_rep.r) < 1e-6f &&
+                                fabsf(d->trazo_rep_color.g - c_base_rep.g) < 1e-6f &&
+                                fabsf(d->trazo_rep_color.b - c_base_rep.b) < 1e-6f;
                     if (igual) {
                         d->trazo_rep_uno_menos_a *= (1.0 - (double)c_rep.a);
                         return;
@@ -5335,7 +5339,7 @@ static void trazar(void *base, const RutaContenido *r, Color color, double opaci
                     d->trazo_rep_ctm = e->ctm;
                     d->trazo_rep_p0 = r->seg[0].p0;
                     d->trazo_rep_p1 = r->seg[1].p0;
-                    d->trazo_rep_color = c_rep;
+                    d->trazo_rep_color = c_base_rep;
                     d->trazo_rep_grosor = grosor;
                     d->trazo_rep_extremo = extremo;
                     d->trazo_rep_uno_menos_a = 1.0 - (double)c_rep.a;
@@ -6705,7 +6709,7 @@ static void texto(void *base, const Texto *t, const Clip *clip) {
                     if (ent->alfa)
                         glifo_bit_blit(d, ent, ix_c, iy_c, recorte_op, c_relleno,
                                        &sucio_texto);
-                    avance += ent->avance + tc_em + (codigo == 0x20 ? tw_em : 0.0);
+                    avance += ent->avance + tc_em + ((paso == 1 && t->cadena[i] == 0x20) ? tw_em : 0.0);
                     i += (size_t)paso;
                     continue;
                 }
@@ -6747,7 +6751,7 @@ static void texto(void *base, const Texto *t, const Clip *clip) {
                         double av_s = (fg->tiene_anchos_simple && fg->tiene_ancho[codigo & 255])
                                           ? fg->anchos[codigo & 255] / 1000.0
                                           : sg->avance;
-                        avance += av_s + tc_em + (codigo == 0x20 ? tw_em : 0.0);
+                        avance += av_s + tc_em + ((paso == 1 && t->cadena[i] == 0x20) ? tw_em : 0.0);
                         i += (size_t)paso;
                         continue;
                     }
@@ -6757,7 +6761,7 @@ static void texto(void *base, const Texto *t, const Clip *clip) {
                         double av_s = (fg->tiene_anchos_simple && fg->tiene_ancho[codigo & 255])
                                           ? fg->anchos[codigo & 255] / 1000.0
                                           : sg->avance;
-                        avance += av_s + tc_em + (codigo == 0x20 ? tw_em : 0.0);
+                        avance += av_s + tc_em + ((paso == 1 && t->cadena[i] == 0x20) ? tw_em : 0.0);
                         i += (size_t)paso;
                         continue;
                     }
@@ -6780,7 +6784,7 @@ static void texto(void *base, const Texto *t, const Clip *clip) {
                         double av_s = (fg->tiene_anchos_simple && fg->tiene_ancho[codigo & 255])
                                           ? fg->anchos[codigo & 255] / 1000.0
                                           : sg->avance;
-                        avance += av_s + tc_em + (codigo == 0x20 ? tw_em : 0.0);
+                        avance += av_s + tc_em + ((paso == 1 && t->cadena[i] == 0x20) ? tw_em : 0.0);
                         i += (size_t)paso;
                         continue;
                     }
@@ -6872,7 +6876,7 @@ static void texto(void *base, const Texto *t, const Clip *clip) {
                             if (ent->alfa)
                                 glifo_bit_blit(d, ent, ix_c, iy_c, recorte_op, c_relleno,
                                                &sucio_texto);
-                            avance_y += wy + tc_em + (codigo == 0x20 ? tw_em : 0.0);
+                            avance_y += wy + tc_em + ((paso == 1 && t->cadena[i] == 0x20) ? tw_em : 0.0);
                             i += (size_t)paso;
                             continue;
                         }
@@ -6913,7 +6917,7 @@ static void texto(void *base, const Texto *t, const Clip *clip) {
                             if (ent->alfa)
                                 glifo_bit_blit(d, ent, ix_c, iy_c, recorte_op, c_relleno,
                                                &sucio_texto);
-                            avance_y += wy + tc_em + (codigo == 0x20 ? tw_em : 0.0);
+                            avance_y += wy + tc_em + ((paso == 1 && t->cadena[i] == 0x20) ? tw_em : 0.0);
                             i += (size_t)paso;
                             continue;
                         }
@@ -7012,8 +7016,8 @@ static void texto(void *base, const Texto *t, const Clip *clip) {
                     glifo_bit_guardar_vacio(d, fg, &gk, av);
             }
             glifo_libre(&g);
-            if (wmode) avance_y += wy + tc_em + (codigo == 0x20 ? tw_em : 0.0);
-            else avance += av + tc_em + (codigo == 0x20 ? tw_em : 0.0);
+            if (wmode) avance_y += wy + tc_em + ((paso == 1 && t->cadena[i] == 0x20) ? tw_em : 0.0);
+            else avance += av + tc_em + ((paso == 1 && t->cadena[i] == 0x20) ? tw_em : 0.0);
             i += (size_t)paso;
             continue;
         }
@@ -7125,8 +7129,8 @@ static void texto(void *base, const Texto *t, const Clip *clip) {
             }
         }
         glifo_libre(&g);
-        if (wmode) avance_y += wy + tc_em + (codigo == 0x20 ? tw_em : 0.0);
-        else avance += av + tc_em + (codigo == 0x20 ? tw_em : 0.0);
+        if (wmode) avance_y += wy + tc_em + ((paso == 1 && t->cadena[i] == 0x20) ? tw_em : 0.0);
+        else avance += av + tc_em + ((paso == 1 && t->cadena[i] == 0x20) ? tw_em : 0.0);
         i += (size_t)paso;
     }
     if (!rect_vacio_p(sucio_texto)) marcar_sucio(d, sucio_texto);
@@ -10378,6 +10382,7 @@ static void pat_dag_calcular_media(PatDagNode *nodes, int idx) {
         node->avg_rgb[0] = node->avg_rgb[1] = node->avg_rgb[2] = 0.0f;
         node->avg_a = 0.0f;
         node->opaque = 0;
+        node->binary_alpha = 1u;
         node->has_avg = 1;
         return;
     }
@@ -10650,6 +10655,17 @@ static void pat_dag_calcular_media(PatDagNode *nodes, int idx) {
     node->avg_rgb[2] = pat_clamp01(sb * inv);
     node->avg_a = pat_clamp01(sa * inv);
     node->opaque = all_opaque && node->full_cell;
+    uint8_t bin_a = 1u;
+    for (int k = 0; k < node->n_cmds; k++) {
+        const PatDagCmd *c = &node->cmds[k];
+        if (c->tipo == PAT_CMD_FILL_SUBPAT_RECT || c->tipo == PAT_CMD_FILL_SUBPAT_POLY) {
+            if (!nodes[c->sub_pat_idx].binary_alpha) {
+                bin_a = 0u;
+                break;
+            }
+        }
+    }
+    node->binary_alpha = bin_a;
     node->has_avg = 1;
 }
 
@@ -11287,7 +11303,7 @@ typedef struct {
 } PatEvalFrame;
 
 typedef struct {
-    int valido;
+    uint32_t gen;
     int node_idx;
     uint64_t lx_b, ly_b, sx_b, sy_b;
     float r, g, b, a;
@@ -11296,12 +11312,22 @@ typedef struct {
 #define PAT_EVAL_MEMO_CAP 256u
 #define PAT_EVAL_MAX_PASOS 4096
 
+typedef struct {
+    PatEvalMemo slots[PAT_EVAL_MEMO_CAP];
+    uint32_t gen;
+} PatEvalMemoBuf;
+
 static void pat_dag_eval_punto(const PatDagNode *nodes, int n_nodes,
                                int root_idx, double root_px, double root_py,
-                               double root_sx, double root_sy, float out_rgba[4]) {
+                               double root_sx, double root_sy,
+                               PatEvalMemoBuf *mb, float out_rgba[4]) {
     PatEvalFrame st[PAT_DAG_MAX_DEPTH + 1];
-    PatEvalMemo memo[PAT_EVAL_MEMO_CAP];
-    memset(memo, 0, sizeof memo);
+    PatEvalMemo *memo = mb->slots;
+    uint32_t gen = ++mb->gen;
+    if (gen == 0u) {
+        memset(mb->slots, 0, sizeof mb->slots);
+        gen = mb->gen = 1u;
+    }
     int sp = 0;
     int pasos = 0;
     int cur_idx = root_idx;
@@ -11361,7 +11387,7 @@ static void pat_dag_eval_punto(const PatDagNode *nodes, int n_nodes,
                         mh = clave_mezcla(mh, sy_b);
                         int mslot = (int)(mh & (PAT_EVAL_MEMO_CAP - 1u));
                         const PatEvalMemo *me = &memo[mslot];
-                        if (me->valido && me->node_idx == cur_idx &&
+                        if (me->gen == gen && me->node_idx == cur_idx &&
                             me->lx_b == lx_b && me->ly_b == ly_b &&
                             me->sx_b == sx_b && me->sy_b == sy_b) {
                             ret_r = me->r;
@@ -11420,7 +11446,7 @@ static void pat_dag_eval_punto(const PatDagNode *nodes, int n_nodes,
                 ret_a = par->ca;
                 if (par->memo_valido) {
                     PatEvalMemo *me = &memo[par->memo_slot];
-                    me->valido = 1;
+                    me->gen = gen;
                     me->node_idx = par->node_idx;
                     me->lx_b = bits_double(par->lx);
                     me->ly_b = bits_double(par->ly);
@@ -11496,7 +11522,7 @@ static void pat_dag_eval_punto(const PatDagNode *nodes, int n_nodes,
         ret_a = f->ca;
         if (f->memo_valido) {
             PatEvalMemo *me = &memo[f->memo_slot];
-            me->valido = 1;
+            me->gen = gen;
             me->node_idx = f->node_idx;
             me->lx_b = bits_double(f->lx);
             me->ly_b = bits_double(f->ly);
@@ -11572,7 +11598,7 @@ static void pat_dag_fill_tile(const PatDagTarea *t, int x0, int y0, int x1, int 
 
 static void pat_dag_eval_tile(const PatDagTarea *t, int cur_idx, Matriz cur_m,
                               double cur_sx, double cur_sy, int x0, int y0, int x1, int y1,
-                              int depth) {
+                              int depth, PatEvalMemoBuf *mb) {
     for (; depth < PAT_DAG_MAX_DEPTH; depth++) {
         if (cur_idx < 0 || cur_idx >= t->n_nodes) return;
         if (!isfinite(cur_sx) || !(cur_sx > 0.0) ||
@@ -11662,7 +11688,23 @@ static void pat_dag_eval_tile(const PatDagTarea *t, int cur_idx, Matriz cur_m,
         }
         if (c->sub_pat_idx < 0 || c->sub_pat_idx >= t->n_nodes) break;
         const PatDagNode *sub = &t->nodes[c->sub_pat_idx];
-        if (!sub->opaque) break;
+        if (!sub->opaque) {
+            if (!sub->binary_alpha || !node->cmds) break;
+            int idemp = 1;
+            for (int k = 0; k < hit; k++) {
+                const PatDagCmd *ck = &node->cmds[k];
+                if (!pat_cmd_interseca_rect(ck, u0, v0, u1, v1)) continue;
+                if ((ck->tipo != PAT_CMD_FILL_SUBPAT_RECT &&
+                     ck->tipo != PAT_CMD_FILL_SUBPAT_POLY) ||
+                    ck->sub_pat_idx != c->sub_pat_idx ||
+                    !matriz_exacta_igual(ck->pat_to_sub, c->pat_to_sub) ||
+                    !pat_cmd_contiene_rect(ck, u0, v0, u1, v1)) {
+                    idemp = 0;
+                    break;
+                }
+            }
+            if (!idemp) break;
+        }
         double ssx = cur_sx * c->sub_scale;
         double ssy = cur_sy * c->sub_scale;
         if (!isfinite(ssx) || !(ssx > 0.0) || !isfinite(ssy) || !(ssy > 0.0) ||
@@ -11694,13 +11736,13 @@ static void pat_dag_eval_tile(const PatDagTarea *t, int cur_idx, Matriz cur_m,
         int mx = tw > 1 ? x0 + tw / 2 : x1;
         int my = th > 1 ? y0 + th / 2 : y1;
         if (mx > x0 && my > y0)
-            pat_dag_eval_tile(t, cur_idx, cur_m, cur_sx, cur_sy, x0, y0, mx, my, depth);
+            pat_dag_eval_tile(t, cur_idx, cur_m, cur_sx, cur_sy, x0, y0, mx, my, depth, mb);
         if (mx < x1 && my > y0)
-            pat_dag_eval_tile(t, cur_idx, cur_m, cur_sx, cur_sy, mx, y0, x1, my, depth);
+            pat_dag_eval_tile(t, cur_idx, cur_m, cur_sx, cur_sy, mx, y0, x1, my, depth, mb);
         if (mx > x0 && my < y1)
-            pat_dag_eval_tile(t, cur_idx, cur_m, cur_sx, cur_sy, x0, my, mx, y1, depth);
+            pat_dag_eval_tile(t, cur_idx, cur_m, cur_sx, cur_sy, x0, my, mx, y1, depth, mb);
         if (mx < x1 && my < y1)
-            pat_dag_eval_tile(t, cur_idx, cur_m, cur_sx, cur_sy, mx, my, x1, y1, depth);
+            pat_dag_eval_tile(t, cur_idx, cur_m, cur_sx, cur_sy, mx, my, x1, y1, depth, mb);
         return;
     }
     const PatDagNode *cn = (cur_idx >= 0 && cur_idx < t->n_nodes) ? &t->nodes[cur_idx] : NULL;
@@ -11723,7 +11765,7 @@ static void pat_dag_eval_tile(const PatDagTarea *t, int cur_idx, Matriz cur_m,
                     srgba[0] = srgba[1] = srgba[2] = srgba[3] = 0.0f;
                 } else {
                     pat_dag_eval_punto(t->nodes, t->n_nodes, cur_idx, spx, spy,
-                                       cur_sx, cur_sy, srgba);
+                                       cur_sx, cur_sy, mb, srgba);
                 }
                 sr += srgba[0];
                 sg += srgba[1];
@@ -11753,7 +11795,7 @@ static void pat_dag_eval_tile(const PatDagTarea *t, int cur_idx, Matriz cur_m,
                 srgba[0] = srgba[1] = srgba[2] = srgba[3] = 0.0f;
             } else {
                 pat_dag_eval_punto(t->nodes, t->n_nodes, cur_idx, spx, spy,
-                                   cur_sx, cur_sy, srgba);
+                                   cur_sx, cur_sy, mb, srgba);
             }
             sr += srgba[0];
             sg += srgba[1];
@@ -11791,7 +11833,7 @@ static void pat_dag_eval_tile(const PatDagTarea *t, int cur_idx, Matriz cur_m,
                     srgba[0] = srgba[1] = srgba[2] = srgba[3] = 0.0f;
                 } else {
                     pat_dag_eval_punto(t->nodes, t->n_nodes, cur_idx, spx, spy,
-                                       cur_sx, cur_sy, srgba);
+                                       cur_sx, cur_sy, mb, srgba);
                 }
                 sr += srgba[0];
                 sg += srgba[1];
@@ -11821,6 +11863,8 @@ static void pat_dag_banda(void *ctx, int i, int n) {
     double scale_x = hypot(cur_m.a, cur_m.c);
     double scale_y = hypot(cur_m.b, cur_m.d);
     static const double OFF[4] = {0.125, 0.375, 0.625, 0.875};
+    PatEvalMemoBuf mb;
+    memset(&mb, 0, sizeof mb);
 
     for (int ty0 = by0; ty0 < by1; ty0 += 16) {
         int ty1 = ty0 + 16;
@@ -11842,7 +11886,7 @@ static void pat_dag_banda(void *ctx, int i, int n) {
                             ((double)tx0 >= t->dst_area.x0 &&
                              (double)tx1 <= t->dst_area.x1);
             if (tile_full) {
-                pat_dag_eval_tile(t, t->root_idx, cur_m, scale_x, scale_y, tx0, ty0, tx1, ty1, 0);
+                pat_dag_eval_tile(t, t->root_idx, cur_m, scale_x, scale_y, tx0, ty0, tx1, ty1, 0, &mb);
                 continue;
             }
             for (int y = ty0; y < ty1; y++) {
@@ -11868,7 +11912,7 @@ static void pat_dag_banda(void *ctx, int i, int n) {
                                 srgba[0] = srgba[1] = srgba[2] = srgba[3] = 0.0f;
                             } else {
                                 pat_dag_eval_punto(t->nodes, t->n_nodes, t->root_idx,
-                                                   spx, spy, scale_x, scale_y, srgba);
+                                                   spx, spy, scale_x, scale_y, &mb, srgba);
                             }
                             sr += srgba[0];
                             sg += srgba[1];
@@ -12136,7 +12180,9 @@ static void dispositivo_rellenar_patron_impl(void *ctx, const RutaContenido *r, 
     d->ult_poly_valido = 0;
     Estado *e = estado_actual(d);
     if (!d->destino || !r || !patron) return;
-    Rect area = rect_interseca(caja_transformada(r->caja, e->ctm),
+    Matriz ctm_orig = e->ctm;
+    double op_orig = e->opacidad_relleno;
+    Rect area = rect_interseca(caja_transformada(r->caja, ctm_orig),
                                recorte_operacion(d, e, clip));
     if (rect_vacio_p(area)) return;
     // Patrón de sombreado (/PatternType 2): el contenido es un sombreado
@@ -12193,6 +12239,8 @@ static void dispositivo_rellenar_patron_impl(void *ctx, const RutaContenido *r, 
     }
     Patron *p = patron_de_objeto(d, patron->objeto, 0);
     if (!p) return;
+    // Re-obtener e: patron_de_objeto puede haber realojado d->estado.
+    e = estado_actual(d);
     Matriz m_pat = matriz_mul(patron->matriz, matriz_lienzo(d, e));
     // Atajo subpíxel con recorte exacto: si la celda con subpatrones mide menos
     // que 3.5 px, rellenar el camino con el color medio exacto es más rápido y
@@ -12202,7 +12250,7 @@ static void dispositivo_rellenar_patron_impl(void *ctx, const RutaContenido *r, 
     double lado_p = fmax(lx, ly);
     double umbral_p = (patron_num_hijos(p) > 0 && patron_contenido_de(p, NULL) != NULL) ? 3.5 : 0.6;
     if (lado_p > 0.0 && lado_p < umbral_p) {
-        rellenar(ctx, r, regla, patron_fondo_de(p), e->opacidad_relleno, clip);
+        rellenar(ctx, r, regla, patron_fondo_de(p), op_orig, clip);
         return;
     }
     Rect pb = patron_bbox_de(p);
@@ -12240,8 +12288,8 @@ static void dispositivo_rellenar_patron_impl(void *ctx, const RutaContenido *r, 
                     patron->color_base, tw_c, th_c, 0);
             }
             if (ce && patron_pintar_tex_buf(d, p, ce->datos, ce->tw, ce->th, m_pat,
-                                            r, regla, e->ctm, area,
-                                            e->opacidad_relleno, 0, patron->color_base))
+                                            r, regla, ctm_orig, area,
+                                            op_orig, 0, patron->color_base))
                 return;
         }
     }
@@ -12261,8 +12309,8 @@ static void dispositivo_rellenar_patron_impl(void *ctx, const RutaContenido *r, 
         }
         if (idx_p >= 0 && idx_p < d->n_patrones && d->patrones[idx_p].tex &&
             d->patrones[idx_p].tex_es_mascara == (patron->sin_color ? 1 : 0) &&
-            patron_pintar_tex(d, &d->patrones[idx_p], m_pat, r, regla, e->ctm,
-                              area, e->opacidad_relleno,
+            patron_pintar_tex(d, &d->patrones[idx_p], m_pat, r, regla, ctm_orig,
+                              area, op_orig,
                               patron->sin_color ? 1 : 0, patron->color_base))
             return;
         // Re-obtener p por si d->patrones fue realojado.
@@ -12284,10 +12332,10 @@ static void dispositivo_rellenar_patron_impl(void *ctx, const RutaContenido *r, 
     // recortar el patrón al contorno exacto para que una mitad no pise a otra.
     Rect dst_area = rect_pixeles(rect_interseca(rect_trasladar(area, -d->origen.x, -d->origen.y),
                                                 rect_lienzo(d->destino)));
-    if (!camino_es_rect_alineado(r, e->ctm) && !rect_vacio_p(dst_area)) {
+    if (!camino_es_rect_alineado(r, ctm_orig) && !rect_vacio_p(dst_area)) {
         double qa[4] = {0}, qb[4] = {0}, qc[4] = {0};
-        int es_cuad = camino_cuad_convexo(r, e->ctm, qa, qb, qc);
-        int cubre_todo = es_cuad && e->opacidad_relleno >= 0.999 &&
+        int es_cuad = camino_cuad_convexo(r, ctm_orig, qa, qb, qc);
+        int cubre_todo = es_cuad && op_orig >= 0.999 &&
                          cuad_contiene_rect(qa, qb, qc,
                                             rect_trasladar(dst_area, d->origen.x, d->origen.y));
         int x0 = (int)dst_area.x0, y0 = (int)dst_area.y0;
@@ -12308,7 +12356,7 @@ static void dispositivo_rellenar_patron_impl(void *ctx, const RutaContenido *r, 
                 Punto orig_ant = d->origen;
                 Punto orig_tmp = {orig_ant.x + (double)x0, orig_ant.y + (double)y0};
                 if (!es_cuad) {
-                    Matriz m_clip = matriz_mul(e->ctm, traslacion(-orig_tmp.x, -orig_tmp.y));
+                    Matriz m_clip = matriz_mul(ctm_orig, traslacion(-orig_tmp.x, -orig_tmp.y));
                     pintor_matriz(mp, m_clip);
                     Ruta *rr = ruta_raster_de(r);
                     if (rr) {
@@ -12343,7 +12391,7 @@ static void dispositivo_rellenar_patron_impl(void *ctx, const RutaContenido *r, 
                 Lienzo *pl_ant = d->pincel_lienzo;
                 size_t base_n = d->n_estado;
                 Matriz m_pat_tmp = matriz_mul(patron->matriz,
-                                              matriz_mul(e->ctm, traslacion(-orig_tmp.x, -orig_tmp.y)));
+                                              matriz_mul(ctm_orig, traslacion(-orig_tmp.x, -orig_tmp.y)));
                 dispositivo_guardar(&d->base);
                 Rect sucio_tmp = rect_vacio();
                 if (d->n_estado > base_n) {
@@ -12373,7 +12421,7 @@ static void dispositivo_rellenar_patron_impl(void *ctx, const RutaContenido *r, 
                     int dst_p = lienzo_paso(d->destino);
                     const uint8_t *src_d = lienzo_datos_const(tmp);
                     int src_p = lienzo_paso(tmp);
-                    float op = (float)e->opacidad_relleno;
+                    float op = (float)op_orig;
                     unsigned op_u8 = (unsigned)(op * 255.0f + 0.5f);
                     for (int yy = 0; yy < h; yy++) {
                         double py_dev = orig_tmp.y + (double)yy + 0.5;
@@ -12432,7 +12480,7 @@ static void dispositivo_rellenar_patron_impl(void *ctx, const RutaContenido *r, 
                         memset(&paso, 0, sizeof paso);
                         paso.lienzo = fuente;
                         paso.modo = TRANS_NORMAL;
-                        paso.alfa = (float)e->opacidad_relleno;
+                        paso.alfa = (float)op_orig;
                         paso.mascara = &ms;
                         paso.aislado = 1;
                         trans_componer(&destino, &paso, x0, y0);

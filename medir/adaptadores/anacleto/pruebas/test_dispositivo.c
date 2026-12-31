@@ -1578,6 +1578,114 @@ static void prueba_regresiones_v080(void) {
         if (d) dispositivo_libre(d);
         if (lz) lienzo_libre(lz);
     }
+
+    // 8. patrones_triangulo: 30 patrones triangulares anidados con alfa (ASan UAF).
+    {
+        Buf b = {0};
+        size_t off[37] = {0};
+        const char cont[] = "/GS gs /Pattern cs /P scn 0 0 m 40 0 l 20 40 l h f";
+        const char celda[] = "/GS gs /Pattern cs /P scn 0 0 m 40 0 l 20 40 l h f";
+        const char hoja[] = "1 0 0 rg 0 0 m 40 0 l 20 40 l h f";
+        b_texto(&b, "%PDF-1.4\n");
+        off[1] = b.n; b_texto(&b, "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+        off[2] = b.n; b_texto(&b, "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+        off[3] = b.n; b_texto(&b, "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 40 40] "
+                                  "/Resources << /ExtGState << /GS 35 0 R >> "
+                                  "/Pattern << /P 5 0 R >> >> /Contents 4 0 R >>\nendobj\n");
+        off[4] = b.n; b_printf(&b, "4 0 obj\n<< /Length %zu >>\nstream\n%s\nendstream\nendobj\n",
+                               sizeof cont - 1, cont);
+        for (int i = 0; i < 29; i++) {
+            off[5 + i] = b.n;
+            b_printf(&b, "%d 0 obj\n<< /Type /Pattern /PatternType 1 /PaintType 1 "
+                         "/TilingType 1 /BBox [0 0 40 40] /XStep 40 /YStep 40 "
+                         "/Resources << /ExtGState << /GS 35 0 R >> "
+                         "/Pattern << /P %d 0 R >> >> "
+                         "/Length %zu >>\nstream\n%s\nendstream\nendobj\n",
+                     5 + i, 6 + i, sizeof celda - 1, celda);
+        }
+        off[34] = b.n;
+        b_printf(&b, "34 0 obj\n<< /Type /Pattern /PatternType 1 /PaintType 1 "
+                     "/TilingType 1 /BBox [0 0 40 40] /XStep 40 /YStep 40 "
+                     "/Resources << >> /Length %zu >>\nstream\n%s\nendstream\nendobj\n",
+                 sizeof hoja - 1, hoja);
+        off[35] = b.n;
+        b_texto(&b, "35 0 obj\n<< /Type /ExtGState /ca 0.5 /CA 0.5 >>\nendobj\n");
+        cerrar_pdf_buf(&b, off, 35);
+        Lienzo *lz = ejecutar_pdf_mem(&b, 40, 40);
+        free(b.p);
+        COMPROBAR(lz != NULL, "patrones_triangulo: lienzo");
+        if (lz) lienzo_libre(lz);
+    }
+
+    // 9. tw_single_byte_cmap: Tw solo aplica a código codificado 0x20 de 1 byte.
+    {
+        Buf b = {0};
+        size_t off[10] = {0};
+        const char cont[] =
+            "0 g "
+            "BT /F1 10 Tf 100 Tw 10 10 Td <2041> Tj ET "
+            "BT /F1 10 Tf 100 Tw 10 28 Td <002041> Tj ET";
+        const char cmap[] =
+            "/CIDInit /ProcSet findresource begin\n"
+            "12 dict begin\n"
+            "begincmap\n"
+            "2 begincodespacerange\n"
+            "<0000> <00FF>\n"
+            "<01> <FF>\n"
+            "endcodespacerange\n"
+            "3 begincidchar\n"
+            "<20> 500\n"
+            "<41> 65\n"
+            "<0020> 32\n"
+            "endcidchar\n"
+            "endcmap\n"
+            "end end\n";
+        b_texto(&b, "%PDF-1.4\n");
+        off[1] = b.n; b_texto(&b, "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+        off[2] = b.n; b_texto(&b, "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+        off[3] = b.n; b_texto(&b, "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 160 40] "
+                                  "/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>\nendobj\n");
+        off[4] = b.n; b_printf(&b, "4 0 obj\n<< /Length %zu >>\nstream\n%s\nendstream\nendobj\n",
+                               sizeof cont - 1, cont);
+        off[5] = b.n; b_texto(&b, "5 0 obj\n<< /Type /Font /Subtype /Type0 /BaseFont /Helvetica "
+                                  "/Encoding 7 0 R /DescendantFonts [6 0 R] >>\nendobj\n");
+        off[6] = b.n; b_texto(&b, "6 0 obj\n<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Helvetica "
+                                  "/DW 500 /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) "
+                                  "/Supplement 0 >> >>\nendobj\n");
+        off[7] = b.n; b_printf(&b, "7 0 obj\n<< /Length %zu >>\nstream\n%s\nendstream\nendobj\n",
+                               sizeof cmap - 1, cmap);
+        cerrar_pdf_buf(&b, off, 7);
+        Lienzo *lz = ejecutar_pdf_mem(&b, 160, 40);
+        free(b.p);
+        COMPROBAR(lz != NULL, "tw_single_byte_cmap: lienzo");
+        if (lz) {
+            int paso = lienzo_paso(lz);
+            const uint8_t *dat = lienzo_datos_const(lz);
+            int l1_izq = 0, l1_der = 0, l2_izq = 0, l2_der = 0;
+            for (int y = 0; y < 40; y++) {
+                const uint8_t *fila = dat + (size_t)y * (size_t)paso;
+                for (int x = 10; x < 40; x++) {
+                    if (fila[x * 4 + 3] > 32) {
+                        if (y >= 18 && y < 36) l1_izq++;
+                        else if (y < 16) l2_izq++;
+                    }
+                }
+                for (int x = 105; x < 145; x++) {
+                    if (fila[x * 4 + 3] > 32) {
+                        if (y >= 18 && y < 36) l1_der++;
+                        else if (y < 16) l2_der++;
+                    }
+                }
+            }
+            COMPROBAR(l1_izq == 0 && l1_der > 0,
+                      "tw_single_byte_cmap: 1-byte 0x20 debe aplicar Tw (izq=%d der=%d)",
+                      l1_izq, l1_der);
+            COMPROBAR(l2_izq > 0 && l2_der == 0,
+                      "tw_single_byte_cmap: 2-byte 0x0020 no debe aplicar Tw (izq=%d der=%d)",
+                      l2_izq, l2_der);
+            lienzo_libre(lz);
+        }
+    }
 }
 
 int main(void) {
