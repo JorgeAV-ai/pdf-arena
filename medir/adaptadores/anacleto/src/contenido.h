@@ -226,7 +226,7 @@ typedef struct {
 // Por defecto no hay límite de operaciones: la arena ya corta por tiempo y un
 // fractal legítimo encadena miles de millones. La profundidad sí se acota.
 #define CONTENIDO_OPERACIONES_POR_DEFECTO INT64_C(0)
-#define CONTENIDO_PROFUNDIDAD_POR_DEFECTO 256
+#define CONTENIDO_PROFUNDIDAD_POR_DEFECTO 512
 
 // Ejecuta el contenido de una página con los límites por defecto.
 AEstado contenido_ejecutar(PdfDoc *documento, PdfPagina *pagina,

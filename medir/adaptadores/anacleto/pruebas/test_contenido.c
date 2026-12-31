@@ -593,7 +593,7 @@ static void prueba_vacia(void) {
 // test_dispositivo.
 
 typedef struct {
-    char datos[16384];
+    char datos[131072];
     size_t n;
 } Salida;
 
@@ -1370,6 +1370,397 @@ static void prueba_recortes_duplicados_v070(void) {
               "recortes_dup: clips dedup 1 luego 0");
 }
 
+static void prueba_q_setenta_mil(void) {
+    Grabador g;
+    memset(&g, 0, sizeof g);
+    const size_t n_q = 70000;
+    size_t cap = n_q * 4 + 128;
+    char *buf = (char *)malloc(cap);
+    comprueba(&g, buf != NULL, "q_70k: malloc");
+    if (!buf) return;
+    size_t pos = 0;
+    pos += (size_t)snprintf(buf + pos, cap - pos, "0 1 0 rg ");
+    for (size_t i = 0; i < n_q; i++) {
+        buf[pos++] = 'q';
+        buf[pos++] = ' ';
+    }
+    pos += (size_t)snprintf(buf + pos, cap - pos, "0 0 1 rg Q 0 0 10 10 re f ");
+    for (size_t i = 0; i + 1 < n_q; i++) {
+        buf[pos++] = 'Q';
+        buf[pos++] = ' ';
+    }
+    int r = ejecuta_datos(&g, (const uint8_t *)buf, pos, NULL);
+    free(buf);
+    comprueba(&g, r == A_OK && g.n_rellenar == 1, "q_70k: ejecuta ok y rellena");
+    comprueba(&g, fabs(g.ultimo_color.g - 1.0) < 1e-4 && fabs(g.ultimo_color.b) < 1e-4,
+              "q_70k: color vuelve tras 70000 q/Q");
+}
+
+static void prueba_type3_modo_3(void) {
+    Grabador g;
+    memset(&g, 0, sizeof g);
+    Salida s;
+    memset(&s, 0, sizeof s);
+    size_t off[8];
+    memset(off, 0, sizeof off);
+    salida_texto(&s, "%%PDF-1.7\n");
+    off[1] = s.n;
+    salida_texto(&s, "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+    off[2] = s.n;
+    salida_texto(&s, "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+    off[3] = s.n;
+    salida_texto(&s,
+                 "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] "
+                 "/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>\nendobj\n");
+    static const char cont[] = "1 0 0 rg BT 3 Tr /F1 20 Tf (A) Tj ET";
+    off[4] = s.n;
+    salida_texto(&s, "4 0 obj\n<< /Length %zu >>\nstream\n%s\nendstream\nendobj\n",
+                 sizeof cont - 1, cont);
+    off[5] = s.n;
+    salida_texto(&s,
+                 "5 0 obj\n<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] "
+                 "/FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /A 6 0 R >> "
+                 "/Encoding << /Type /Encoding /Differences [65 /A] >> "
+                 "/FirstChar 65 /LastChar 65 /Widths [1000] >>\nendobj\n");
+    static const char cp[] = "1000 0 0 0 1000 1000 d1 0 0 1000 1000 re f";
+    off[6] = s.n;
+    salida_texto(&s, "6 0 obj\n<< /Length %zu >>\nstream\n%s\nendstream\nendobj\n",
+                 sizeof cp - 1, cp);
+    size_t inicio = s.n;
+    salida_texto(&s, "xref\n0 7\n0000000000 65535 f \n");
+    for (int i = 1; i <= 6; i++) salida_texto(&s, "%010zu 00000 n \n", off[i]);
+    salida_texto(&s, "trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n%zu\n%%%%EOF\n", inicio);
+
+    char ruta[4096];
+    int listo = salida_temporal(&s, ruta, sizeof ruta);
+    comprueba(&g, listo, "type3_modo3: pdf temporal");
+    if (!listo) return;
+    PdfDoc *doc = NULL;
+    AEstado e = pdf_abrir(ruta, &doc);
+    unlink(ruta);
+    comprueba(&g, e == A_OK && doc != NULL, "type3_modo3: abrir pdf");
+    if (!doc) return;
+    PdfPagina *pag = pdf_pagina(doc, 1);
+    if (pag) {
+        Dispositivo d = dispositivo_grabador();
+        e = contenido_ejecutar(doc, pag, &d, &g);
+        comprueba(&g, e == A_OK && g.n_rellenar == 1,
+                  "type3_modo3: Type3 pinta su CharProc bajo 3 Tr");
+        pdf_pagina_libre(pag);
+    }
+    pdf_cerrar(doc);
+}
+
+static void prueba_inline_con_nombre(void) {
+    Grabador g;
+    memset(&g, 0, sizeof g);
+    Salida s;
+    memset(&s, 0, sizeof s);
+    size_t off[6];
+    memset(off, 0, sizeof off);
+    salida_texto(&s, "%%PDF-1.7\n");
+    off[1] = s.n;
+    salida_texto(&s, "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+    off[2] = s.n;
+    salida_texto(&s, "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+    off[3] = s.n;
+    salida_texto(&s,
+                 "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] "
+                 "/Resources << /ColorSpace << /Mio /DeviceRGB >> >> "
+                 "/Contents 4 0 R >>\nendobj\n");
+    static const char cont[] = "BI /W 2 /H 1 /BPC 8 /CS /Mio ID abcdef EI";
+    off[4] = s.n;
+    salida_texto(&s, "4 0 obj\n<< /Length %zu >>\nstream\n%s\nendstream\nendobj\n",
+                 sizeof cont - 1, cont);
+    size_t inicio = s.n;
+    salida_texto(&s, "xref\n0 5\n0000000000 65535 f \n");
+    for (int i = 1; i <= 4; i++) salida_texto(&s, "%010zu 00000 n \n", off[i]);
+    salida_texto(&s, "trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n%zu\n%%%%EOF\n", inicio);
+
+    char ruta[4096];
+    int listo = salida_temporal(&s, ruta, sizeof ruta);
+    comprueba(&g, listo, "inline_nombre: pdf temporal");
+    if (!listo) return;
+    PdfDoc *doc = NULL;
+    AEstado e = pdf_abrir(ruta, &doc);
+    unlink(ruta);
+    comprueba(&g, e == A_OK && doc != NULL, "inline_nombre: abrir pdf");
+    if (!doc) return;
+    PdfPagina *pag = pdf_pagina(doc, 1);
+    if (pag) {
+        Dispositivo d = dispositivo_grabador();
+        e = contenido_ejecutar(doc, pag, &d, &g);
+        comprueba(&g, e == A_OK && g.n_imagen == 1 && g.ultimos_componentes == 3 &&
+                          g.ultimo_n_datos == 6,
+                  "inline_nombre: resuelve /CS /Mio a 3 componentes");
+        pdf_pagina_libre(pag);
+    }
+    pdf_cerrar(doc);
+}
+
+static void prueba_devicen_cuarenta(void) {
+    Grabador g;
+    memset(&g, 0, sizeof g);
+    Salida s;
+    memset(&s, 0, sizeof s);
+    size_t off[7];
+    memset(off, 0, sizeof off);
+    const int n_tintas = 40;
+    char nombres[512];
+    char dominio[512];
+    char pops[512];
+    char vals[512];
+    size_t pn = 0, pd = 0, pp = 0, pv = 0;
+    for (int i = 0; i < n_tintas; i++) {
+        pn += (size_t)snprintf(nombres + pn, sizeof nombres - pn, "/A%d ", i);
+        pd += (size_t)snprintf(dominio + pd, sizeof dominio - pd, "0 1 ");
+        if (i + 1 < n_tintas)
+            pp += (size_t)snprintf(pops + pp, sizeof pops - pp, "pop ");
+        pv += (size_t)snprintf(vals + pv, sizeof vals - pv, ".3 ");
+    }
+    salida_texto(&s, "%%PDF-1.7\n");
+    off[1] = s.n;
+    salida_texto(&s, "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+    off[2] = s.n;
+    salida_texto(&s, "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+    off[3] = s.n;
+    salida_texto(&s,
+                 "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] "
+                 "/Resources << /ColorSpace << /C [/DeviceN [%s] /DeviceGray 5 0 R] >> >> "
+                 "/Contents 4 0 R >>\nendobj\n",
+                 nombres);
+    char cont[1024];
+    int nc = snprintf(cont, sizeof cont, "/C cs %sscn 0 0 100 100 re f", vals);
+    off[4] = s.n;
+    salida_texto(&s, "4 0 obj\n<< /Length %d >>\nstream\n%s\nendstream\nendobj\n",
+                 nc, cont);
+    char func[1024];
+    int nf = snprintf(func, sizeof func, "{ %s}", pops);
+    off[5] = s.n;
+    salida_texto(&s,
+                 "5 0 obj\n<< /FunctionType 4 /Domain [%s] /Range [0 1] /Length %d >>\n"
+                 "stream\n%s\nendstream\nendobj\n",
+                 dominio, nf, func);
+    size_t inicio = s.n;
+    salida_texto(&s, "xref\n0 6\n0000000000 65535 f \n");
+    for (int i = 1; i <= 5; i++) salida_texto(&s, "%010zu 00000 n \n", off[i]);
+    salida_texto(&s, "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n%zu\n%%%%EOF\n", inicio);
+
+    char ruta[4096];
+    int listo = salida_temporal(&s, ruta, sizeof ruta);
+    comprueba(&g, listo, "devicen_40: pdf temporal");
+    if (!listo) return;
+    PdfDoc *doc = NULL;
+    AEstado e = pdf_abrir(ruta, &doc);
+    unlink(ruta);
+    comprueba(&g, e == A_OK && doc != NULL, "devicen_40: abrir pdf");
+    if (!doc) return;
+    PdfPagina *pag = pdf_pagina(doc, 1);
+    if (pag) {
+        Dispositivo d = dispositivo_grabador();
+        e = contenido_ejecutar(doc, pag, &d, &g);
+        comprueba(&g, e == A_OK && g.n_rellenar == 1,
+                  "devicen_40: 40 tintas sin desbordamiento");
+        pdf_pagina_libre(pag);
+    }
+    pdf_cerrar(doc);
+}
+
+static void prueba_forms_trescientos_y_dag(void) {
+    Grabador g;
+    memset(&g, 0, sizeof g);
+    Salida *s = (Salida *)calloc(1, sizeof *s);
+    comprueba(&g, s != NULL, "forms_300: calloc");
+    if (!s) return;
+    const int n_forms = 300;
+    size_t off[306];
+    memset(off, 0, sizeof off);
+    salida_texto(s, "%%PDF-1.7\n");
+    off[1] = s->n;
+    salida_texto(s, "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+    off[2] = s->n;
+    salida_texto(s, "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+    off[3] = s->n;
+    salida_texto(s,
+                 "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] "
+                 "/Resources << /XObject << /F 5 0 R >> >> /Contents 4 0 R >>\nendobj\n");
+    static const char cont[] = "/F Do";
+    off[4] = s->n;
+    salida_texto(s, "4 0 obj\n<< /Length %zu >>\nstream\n%s\nendstream\nendobj\n",
+                 sizeof cont - 1, cont);
+    for (int i = 0; i < n_forms - 1; i++) {
+        int id = 5 + i;
+        off[id] = s->n;
+        salida_texto(s,
+                     "%d 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 200 200] "
+                     "/Resources << /XObject << /F %d 0 R >> >> /Length 5 >>\n"
+                     "stream\n/F Do\nendstream\nendobj\n",
+                     id, id + 1);
+    }
+    int leaf = 5 + n_forms - 1;
+    off[leaf] = s->n;
+    static const char hoja[] = "1 0 0 rg 0 0 10 10 re f";
+    salida_texto(s,
+                 "%d 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 200 200] "
+                 "/Length %zu >>\nstream\n%s\nendstream\nendobj\n",
+                 leaf, sizeof hoja - 1, hoja);
+    size_t inicio = s->n;
+    salida_texto(s, "xref\n0 %d\n0000000000 65535 f \n", leaf + 1);
+    for (int i = 1; i <= leaf; i++) salida_texto(s, "%010zu 00000 n \n", off[i]);
+    salida_texto(s, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%zu\n%%%%EOF\n",
+                 leaf + 1, inicio);
+
+    char ruta[4096];
+    int listo = salida_temporal(s, ruta, sizeof ruta);
+    comprueba(&g, listo, "forms_300: pdf temporal");
+    if (!listo) {
+        free(s);
+        return;
+    }
+    PdfDoc *doc = NULL;
+    AEstado e = pdf_abrir(ruta, &doc);
+    unlink(ruta);
+    comprueba(&g, e == A_OK && doc != NULL, "forms_300: abrir pdf");
+    if (doc) {
+        PdfPagina *pag = pdf_pagina(doc, 1);
+        if (pag) {
+            Dispositivo d = dispositivo_grabador();
+            e = contenido_ejecutar(doc, pag, &d, &g);
+            comprueba(&g, e == A_OK && g.n_rellenar == 1,
+                      "forms_300: 300 Forms anidados pintan la hoja");
+            pdf_pagina_libre(pag);
+        }
+        pdf_cerrar(doc);
+    }
+
+    // DAG exponencial: 15 niveles × 10 llamadas al siguiente + /Z Do al final.
+    memset(&g, 0, sizeof g);
+    memset(s, 0, sizeof *s);
+    memset(off, 0, sizeof off);
+    const int niv = 15;
+    salida_texto(s, "%%PDF-1.7\n");
+    off[1] = s->n;
+    salida_texto(s, "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+    off[2] = s->n;
+    salida_texto(s, "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+    off[3] = s->n;
+    salida_texto(s,
+                 "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] "
+                 "/Resources << /XObject << /F0 5 0 R /Z %d 0 R >> >> /Contents 4 0 R >>\nendobj\n",
+                 5 + niv);
+    static const char c2[] = "/F0 Do /Z Do";
+    off[4] = s->n;
+    salida_texto(s, "4 0 obj\n<< /Length %zu >>\nstream\n%s\nendstream\nendobj\n",
+                 sizeof c2 - 1, c2);
+    for (int i = 0; i < niv - 1; i++) {
+        int id = 5 + i;
+        char dic[256];
+        size_t pd = 0;
+        for (int j = 0; j < 10; j++)
+            pd += (size_t)snprintf(dic + pd, sizeof dic - pd, "/A%d %d 0 R ", j, id + 1);
+        static const char body[] =
+            "/A0 Do /A1 Do /A2 Do /A3 Do /A4 Do /A5 Do /A6 Do /A7 Do /A8 Do /A9 Do";
+        off[id] = s->n;
+        salida_texto(s,
+                     "%d 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 200 200] "
+                     "/Resources << /XObject << %s>> >> /Length %zu >>\n"
+                     "stream\n%s\nendstream\nendobj\n",
+                     id, dic, sizeof body - 1, body);
+    }
+    int h_id = 5 + niv - 1;
+    off[h_id] = s->n;
+    salida_texto(s,
+                 "%d 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 200 200] "
+                 "/Length %zu >>\nstream\n%s\nendstream\nendobj\n",
+                 h_id, sizeof hoja - 1, hoja);
+    int z_id = 5 + niv;
+    off[z_id] = s->n;
+    static const char hz[] = "0 0 1 rg 50 50 20 20 re f";
+    salida_texto(s,
+                 "%d 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 200 200] "
+                 "/Length %zu >>\nstream\n%s\nendstream\nendobj\n",
+                 z_id, sizeof hz - 1, hz);
+    inicio = s->n;
+    salida_texto(s, "xref\n0 %d\n0000000000 65535 f \n", z_id + 1);
+    for (int i = 1; i <= z_id; i++) salida_texto(s, "%010zu 00000 n \n", off[i]);
+    salida_texto(s, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%zu\n%%%%EOF\n",
+                 z_id + 1, inicio);
+
+    listo = salida_temporal(s, ruta, sizeof ruta);
+    free(s);
+    comprueba(&g, listo, "forms_dag: pdf temporal");
+    if (!listo) return;
+    doc = NULL;
+    e = pdf_abrir(ruta, &doc);
+    unlink(ruta);
+    comprueba(&g, e == A_OK && doc != NULL, "forms_dag: abrir pdf");
+    if (!doc) return;
+    PdfPagina *pag = pdf_pagina(doc, 1);
+    if (pag) {
+        Dispositivo d = dispositivo_grabador();
+        e = contenido_ejecutar(doc, pag, &d, &g);
+        comprueba(&g, e == A_OK && g.n_rellenar >= 2 && fabs(g.ultimo_color.b - 1.0) < 1e-4,
+                  "forms_dag: termina y dibuja /Z Do azul");
+        pdf_pagina_libre(pag);
+    }
+    pdf_cerrar(doc);
+}
+
+static void prueba_letras_avance_cero(void) {
+    Grabador g;
+    memset(&g, 0, sizeof g);
+    Salida s;
+    memset(&s, 0, sizeof s);
+    size_t off[6];
+    memset(off, 0, sizeof off);
+    const size_t n_rep = 8192;
+    char *cont = (char *)malloc(n_rep + 128);
+    comprueba(&g, cont != NULL, "letras_cero: malloc");
+    if (!cont) return;
+    int p = snprintf(cont, n_rep + 128, "BT /F 50 Tf -30 Tc 100 100 Td (");
+    memset(cont + p, 'a', n_rep);
+    p += (int)n_rep;
+    p += snprintf(cont + p, 128, ") Tj ET");
+    salida_texto(&s, "%%PDF-1.7\n");
+    off[1] = s.n;
+    salida_texto(&s, "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+    off[2] = s.n;
+    salida_texto(&s, "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+    off[3] = s.n;
+    salida_texto(&s,
+                 "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] "
+                 "/Resources << /Font << /F 5 0 R >> >> /Contents 4 0 R >>\nendobj\n");
+    off[4] = s.n;
+    salida_texto(&s, "4 0 obj\n<< /Length %d >>\nstream\n%s\nendstream\nendobj\n", p, cont);
+    free(cont);
+    off[5] = s.n;
+    salida_texto(&s,
+                 "5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>\nendobj\n");
+    size_t inicio = s.n;
+    salida_texto(&s, "xref\n0 6\n0000000000 65535 f \n");
+    for (int i = 1; i <= 5; i++) salida_texto(&s, "%010zu 00000 n \n", off[i]);
+    salida_texto(&s, "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n%zu\n%%%%EOF\n", inicio);
+
+    char ruta[4096];
+    int listo = salida_temporal(&s, ruta, sizeof ruta);
+    comprueba(&g, listo, "letras_cero: pdf temporal");
+    if (!listo) return;
+    PdfDoc *doc = NULL;
+    AEstado e = pdf_abrir(ruta, &doc);
+    unlink(ruta);
+    comprueba(&g, e == A_OK && doc != NULL, "letras_cero: abrir pdf");
+    if (!doc) return;
+    PdfPagina *pag = pdf_pagina(doc, 1);
+    if (pag) {
+        Dispositivo d = dispositivo_grabador();
+        e = contenido_ejecutar(doc, pag, &d, &g);
+        comprueba(&g, e == A_OK && g.n_texto == 1 && g.ultimo_texto_n == 1,
+                  "letras_cero: colapsa rafaga identica de avance nulo a 1 glifo");
+        pdf_pagina_libre(pag);
+    }
+    pdf_cerrar(doc);
+}
+
 int main(void) {
     prueba_camino();
     prueba_ctm();
@@ -1381,6 +1772,12 @@ int main(void) {
     prueba_inline_ei_v070();
     prueba_std14_tj_v070();
     prueba_recortes_duplicados_v070();
+    prueba_q_setenta_mil();
+    prueba_type3_modo_3();
+    prueba_inline_con_nombre();
+    prueba_devicen_cuarenta();
+    prueba_forms_trescientos_y_dag();
+    prueba_letras_avance_cero();
     prueba_recorte();
     prueba_recorte_q();
     prueba_recorte_anidado();
