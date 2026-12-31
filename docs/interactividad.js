@@ -267,7 +267,7 @@ window.ARENA_INTERACTIVIDAD = {
   },
   {
    "id": "zigzagpdf",
-   "nombre": "ZigZagPdf 0.2.6",
+   "nombre": "ZigZagPdf 0.2.10",
    "nota": "motor propio en Zig",
    "autor": "Somaliadreams",
    "emoji": null
@@ -1942,20 +1942,20 @@ window.ARENA_INTERACTIVIDAD = {
    "dibujo": {}
   },
   "zigzagpdf": {
-   "inter": 0.9978,
+   "inter": 0.996,
    "ms": {
-    "pasar": 1.87,
-    "abrir": 4.42,
-    "ampliar": 7.12,
-    "scroll": 3.12,
-    "salto": 3.79,
-    "zoom": 12.72,
-    "gigante": 287.12
+    "pasar": 1.83,
+    "abrir": 4.44,
+    "ampliar": 7.43,
+    "scroll": 2.94,
+    "salto": 3.63,
+    "zoom": 12.7,
+    "gigante": 254.82
    },
    "p90": {
-    "pasar": 6.33,
-    "abrir": 9.32,
-    "ampliar": 25.19
+    "pasar": 6.3,
+    "abrir": 9.65,
+    "ampliar": 23.91
    },
    "malas": {
     "pasar": [
@@ -1972,16 +1972,16 @@ window.ARENA_INTERACTIVIDAD = {
     ]
    },
    "notas": {
-    "pasar": 0.9911,
+    "pasar": 0.9894,
     "abrir": 1.0,
-    "ampliar": 1.0,
+    "ampliar": 0.9945,
     "scroll": 1.0,
     "salto": 1.0,
     "zoom": 1.0,
     "gigante": 1.0
    },
-   "abrir": 1.32,
-   "zoom1000": 3.79,
+   "abrir": 1.15,
+   "zoom1000": 3.56,
    "estados": {
     "scroll": "ok",
     "zoom": "ok",
