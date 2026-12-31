@@ -301,8 +301,7 @@ static void malla_iniciar(Malla *m, LienzoSombra *l, const SombraDef *def, Matri
     size_t n = (size_t)m->ancho * (size_t)m->alto;
     m->muestras = n <= ((size_t)1 << 20) ? 2 : 1;
     m->n_sub = m->muestras * m->muestras;
-    m->puede_sub = def->tipo == SOMBRA_MALLA_RETICULA &&
-                   n > 0 && n * (size_t)m->n_sub <= (size_t)32 * 1024 * 1024;
+    m->puede_sub = n > 0 && n * (size_t)m->n_sub <= (size_t)32 * 1024 * 1024;
 }
 
 static inline int malla_asegurar_sub(Malla *m) {
@@ -442,8 +441,8 @@ static void malla_pixel(Malla *m, const Gouraud *g, int x, int y, double r0, dou
             double e0 = r0 + oy * g->d0y, e1 = r1 + oy * g->d1y, e2 = r2 + oy * g->d2y;
             for (int sx = 0; sx < n; sx++) {
                 double ox = (sx + 0.5) * paso - 0.5;
-                if (e0 + ox * g->d0x > 0.0 && e1 + ox * g->d1x > 0.0 &&
-                    e2 + ox * g->d2x > 0.0)
+                if (e0 + ox * g->d0x >= 0.0 && e1 + ox * g->d1x >= 0.0 &&
+                    e2 + ox * g->d2x >= 0.0)
                     dentro++;
             }
         }
@@ -477,8 +476,8 @@ static void malla_pixel(Malla *m, const Gouraud *g, int x, int y, double r0, dou
             double e0 = r0 + oy * g->d0y, e1 = r1 + oy * g->d1y, e2 = r2 + oy * g->d2y;
             for (int sx = 0; sx < 2; sx++, bit <<= 1) {
                 double ox = sx ? 0.25 : -0.25;
-                if (e0 + ox * g->d0x > 0.0 && e1 + ox * g->d1x > 0.0 &&
-                    e2 + ox * g->d2x > 0.0)
+                if (e0 + ox * g->d0x >= 0.0 && e1 + ox * g->d1x >= 0.0 &&
+                    e2 + ox * g->d2x >= 0.0)
                     mask |= bit;
             }
         }
@@ -2019,6 +2018,7 @@ static AEstado pintar_tipo4(Malla *m, const SombraDef *def) {
     int hay = 0;       // hay un triángulo anterior con el que compartir
     int en_curso = 0;  // vértices guardados del triángulo en curso (0 a 3)
     LectorBits lb = {def->datos, def->datos_len, 0, 0, 0, 0};
+    malla_asegurar_sub(m);
     while (!lb.fin) {
         int flag = (int)lb_leer(&lb, def->bits_flag);
         if (!leer_vertice(&lb, def, nuevo)) break;
@@ -2105,7 +2105,7 @@ static void parche_emitir(Malla *m, int tensor, const float *ctrl, int nvert,
     int N = PARCHE_PASOS;
     float rejilla[2][(PARCHE_PASOS + 1) * (2 + SOMBRA_MAX_COMP)];
     int fila_ant = 0, fila_act = 1;
-    double cx[16], cy[16];
+    double cx[16] = {0}, cy[16] = {0};
     float xmin, xmax, ymin, ymax, lado;
     if (ncomp < 1) ncomp = 1;
     if (ncomp > SOMBRA_MAX_COMP) ncomp = SOMBRA_MAX_COMP;
@@ -2146,7 +2146,7 @@ static void parche_emitir(Malla *m, int tensor, const float *ctrl, int nvert,
             comp[k] = 0.25 * (c00 + c10 + c01 + c11);
         }
         malla_evalua_color(m, comp, comp_fn, rgb);
-        lienzo_mezclar(m->l, px, py, rgb, 1.0f);
+        malla_frag_mask(m, px, py, m->muestras == 1 ? 1u : 0xFu, rgb);
         return;
     }
     if (lado < 2.0f) N = 1;
@@ -2218,6 +2218,7 @@ static AEstado pintar_parches(Malla *m, const SombraDef *def, int tensor) {
     float cg[4][SOMBRA_MAX_COMP] = {{0}};  // esquinas: c00, c10, c01, c11
     float nuevo[16][2] = {{0}}, nc[4][SOMBRA_MAX_COMP] = {{0}};
     int anterior_valido = 0;
+    malla_asegurar_sub(m);
     while (!lb.fin) {
         int flag = (int)lb_leer(&lb, def->bits_flag);
         if (lb.fin || flag > 3) break;

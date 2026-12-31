@@ -1459,7 +1459,7 @@ static ptrdiff_t serie_sonda(const uint8_t *src, size_t n, int crudo, uint64_t *
     SondaAdler sonda;
     uint8_t *anillo;
     int final = 0;
-    const size_t trabajo = 32768u;
+    const size_t trabajo = 65536u;
     anillo = malloc(32768u + trabajo);
     if (!anillo) return -1;
     memset(&d.s, 0, sizeof d.s);
