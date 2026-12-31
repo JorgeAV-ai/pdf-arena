@@ -142,8 +142,8 @@ TIZONA_TAG = 'v0.1.3'
 PELICANOPDF_COMMIT = '3e537c40ce96a9783191c5be0d73cfdb896c4967'
 # Commit de Azahar que se compila (ver compilar), la 0.4.2.
 AZAHAR_COMMIT = 'bb19ecade268b6b06016ff7cc84ce31a229b4597'
-# Etiqueta de Nova que se compila (ver compilar), commit d45056d; su binario `nova` ya es el adaptador.
-NOVA_TAG = 'v0.6.0'
+# Etiqueta de Nova que se compila (ver compilar), commit 429c822; su binario `nova` ya es el adaptador.
+NOVA_TAG = 'v0.7.0'
 # pdf-common: cargo install descarga el adaptador (crates/pdfc-arena) y el motor de la misma revisión.
 PDF_COMMON_COMMIT = '11fc7c4feb05a84de293f6b79f38e734a1840596'
 # Etiqueta de COBOL PDF que se compila (ver compilar); su binario `cobolpdf` ya es el adaptador.
