@@ -301,7 +301,10 @@ static void malla_iniciar(Malla *m, LienzoSombra *l, const SombraDef *def, Matri
     size_t n = (size_t)m->ancho * (size_t)m->alto;
     m->muestras = n <= ((size_t)1 << 20) ? 2 : 1;
     m->n_sub = m->muestras * m->muestras;
-    m->puede_sub = n > 0 && n * (size_t)m->n_sub <= (size_t)32 * 1024 * 1024;
+    m->puede_sub = (def->tipo == SOMBRA_MALLA_RETICULA ||
+                    def->tipo == SOMBRA_PARCHE_COONS ||
+                    def->tipo == SOMBRA_PARCHE_TENSOR) &&
+                   n > 0 && n * (size_t)m->n_sub <= (size_t)32 * 1024 * 1024;
 }
 
 static inline int malla_asegurar_sub(Malla *m) {
@@ -441,8 +444,8 @@ static void malla_pixel(Malla *m, const Gouraud *g, int x, int y, double r0, dou
             double e0 = r0 + oy * g->d0y, e1 = r1 + oy * g->d1y, e2 = r2 + oy * g->d2y;
             for (int sx = 0; sx < n; sx++) {
                 double ox = (sx + 0.5) * paso - 0.5;
-                if (e0 + ox * g->d0x >= 0.0 && e1 + ox * g->d1x >= 0.0 &&
-                    e2 + ox * g->d2x >= 0.0)
+                if (e0 + ox * g->d0x > 0.0 && e1 + ox * g->d1x > 0.0 &&
+                    e2 + ox * g->d2x > 0.0)
                     dentro++;
             }
         }
@@ -2018,7 +2021,6 @@ static AEstado pintar_tipo4(Malla *m, const SombraDef *def) {
     int hay = 0;       // hay un triángulo anterior con el que compartir
     int en_curso = 0;  // vértices guardados del triángulo en curso (0 a 3)
     LectorBits lb = {def->datos, def->datos_len, 0, 0, 0, 0};
-    malla_asegurar_sub(m);
     while (!lb.fin) {
         int flag = (int)lb_leer(&lb, def->bits_flag);
         if (!leer_vertice(&lb, def, nuevo)) break;

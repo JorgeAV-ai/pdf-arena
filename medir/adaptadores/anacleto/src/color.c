@@ -12,6 +12,8 @@
 #include "color.h"
 
 #include <math.h>
+#include <stdatomic.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -722,6 +724,7 @@ typedef struct FuncionAbierta {
 // El tipo 5 es interno: un array de m funciones de una salida, una por canal.
 typedef struct Funcion {
     int refs;        // padres que la comparten; se libera al llegar a 0
+    uint64_t id;     // identificador único monótono para caché de evaluación
     int tipo;        // 0, 1, 2, 3, 4 o 5 (array por canal)
     int n, m;        // entradas y salidas
     float *dominio;  // 2n
@@ -746,6 +749,8 @@ typedef struct Funcion {
     // tipo 4
     const PdfObj *obj4;
 } Funcion;
+
+static atomic_uint_fast64_t g_funcion_seq = 0;
 
 static void funcion_libre(Funcion *f) {
     int i;
@@ -859,6 +864,7 @@ static Funcion *funcion_pdf(PdfDoc *d, const PdfObj *o, int profundidad,
     f = calloc(1, sizeof *f);
     if (!f) return NULL;
     f->refs = 1;
+    f->id = (uint64_t)atomic_fetch_add_explicit(&g_funcion_seq, 1, memory_order_relaxed) + 1u;
     f->tipo = tipo;
     f->n = 1;
     f->m = 1;
@@ -1012,21 +1018,37 @@ static uint32_t muestra_bits(const uint8_t *datos, size_t len, size_t bit, int b
     return v;
 }
 
-// Tipo 0: tabla de muestras con interpolación multilineal. Solo se interpola en
-// las 4 primeras dimensiones (el resto se queda en la muestra más cercana) y
-// el orden 3 se trata como lineal.
+#define FUNCION0_CACHE_CAP 1024
+#define FUNCION0_CACHE_MAX_DIM 16
+
+typedef struct {
+    uint64_t id;
+    int n;
+    int m;
+    uint32_t x_bits[FUNCION0_CACHE_MAX_DIM];
+    float out[FUNCION0_CACHE_MAX_DIM];
+} Funcion0CacheEntry;
+
+static _Thread_local Funcion0CacheEntry g_f0_cache[FUNCION0_CACHE_CAP];
+
+// Tipo 0: tabla de muestras con interpolación multilineal exacta hasta 16
+// dimensiones activas; el orden 3 se trata como lineal.
 static void funcion0_eval(const Funcion *f, int n_in, const float *in, int n_out, float *out) {
     float t[COLOR_MAX];
     float acum[COLOR_MAX];
+    uint32_t x_bits[FUNCION0_CACHE_MAX_DIM];
     int i0[COLOR_MAX], i1[COLOR_MAX];
     size_t paso[COLOR_MAX];
     float maximo;
     int i, j, e, n, nc, esquinas;
+    int cacheable;
+    Funcion0CacheEntry *ent = NULL;
     n = f->n > COLOR_MAX ? COLOR_MAX : f->n;
     if (n < 1) {
         for (j = 0; j < n_out; j++) out[j] = 0.0f;
         return;
     }
+    cacheable = (f->id != 0 && n <= FUNCION0_CACHE_MAX_DIM && f->m <= FUNCION0_CACHE_MAX_DIM);
     paso[0] = 1;
     for (i = 1; i < n; i++) paso[i] = paso[i - 1] * (size_t)f->tam[i - 1];
     for (i = 0; i < n; i++) {
@@ -1039,6 +1061,10 @@ static void funcion0_eval(const Funcion *f, int n_in, const float *in, int n_out
         float p;
         if (!(x > d0)) x = d0;
         else if (x > d1) x = d1;
+        if (cacheable) {
+            float xn = x == 0.0f ? 0.0f : x;
+            memcpy(&x_bits[i], &xn, sizeof x_bits[i]);
+        }
         p = d1 > d0 ? (x - d0) / (d1 - d0) * (e1 - e0) + e0 : e0;
         if (!(p > 0.0f)) p = 0.0f;
         else if (p > (float)(f->tam[i] - 1)) p = (float)(f->tam[i] - 1);
@@ -1079,6 +1105,96 @@ static void funcion0_eval(const Funcion *f, int n_in, const float *in, int n_out
     }
     nc = n_act;
     esquinas = 1 << nc;
+    if (nc >= 6) {
+        if (cacheable) {
+            uint64_t h = f->id * UINT64_C(0x9e3779b97f4a7c15);
+            h ^= (uint64_t)(uint32_t)n * UINT64_C(0xbf58476d1ce4e5b9);
+            h ^= (uint64_t)(uint32_t)f->m * UINT64_C(0x94d049bb133111eb);
+            for (i = 0; i < n; i++) {
+                h ^= (uint64_t)x_bits[i] + UINT64_C(0x9e3779b97f4a7c15) + (h << 6) + (h >> 2);
+            }
+            h ^= h >> 30;
+            h *= UINT64_C(0xbf58476d1ce4e5b9);
+            h ^= h >> 27;
+            h *= UINT64_C(0x94d049bb133111eb);
+            h ^= h >> 31;
+            ent = &g_f0_cache[h & (FUNCION0_CACHE_CAP - 1)];
+            if (ent->id == f->id && ent->n == n && ent->m == f->m &&
+                memcmp(ent->x_bits, x_bits, (size_t)n * sizeof x_bits[0]) == 0) {
+                for (j = 0; j < f->m && j < n_out; j++) out[j] = ent->out[j];
+                for (; j < n_out; j++) out[j] = 0.0f;
+                return;
+            }
+        }
+        float *buf = malloc((size_t)esquinas * sizeof(float));
+        if (buf) {
+            size_t base0 = base_indice;
+            size_t st[16];
+            float td[16];
+            for (i = 0; i < nc; i++) {
+                int dim = act[i];
+                base0 += (size_t)i0[dim] * paso[dim];
+                st[i] = (size_t)(i1[dim] - i0[dim]) * paso[dim];
+                td[i] = t[dim];
+            }
+            for (j = 0; j < f->m; j++) {
+                size_t idx = base0;
+                if (f->bits == 8) {
+                    const uint8_t *mptr = f->muestras + (size_t)j;
+                    size_t stride = (size_t)f->m;
+                    for (e = 0; e < esquinas; e++) {
+                        buf[e] = (float)mptr[idx * stride];
+                        int next = e + 1;
+                        if (next < esquinas) {
+                            int b = 0;
+                            while (((next >> b) & 1) == 0) {
+                                idx -= st[b];
+                                b++;
+                            }
+                            idx += st[b];
+                        }
+                    }
+                } else {
+                    for (e = 0; e < esquinas; e++) {
+                        size_t bit = (idx * (size_t)f->m + (size_t)j) * (size_t)f->bits;
+                        buf[e] = (float)muestra_bits(f->muestras, f->muestras_len, bit, f->bits);
+                        int next = e + 1;
+                        if (next < esquinas) {
+                            int b = 0;
+                            while (((next >> b) & 1) == 0) {
+                                idx -= st[b];
+                                b++;
+                            }
+                            idx += st[b];
+                        }
+                    }
+                }
+                for (int d = nc - 1; d >= 0; d--) {
+                    int half = 1 << d;
+                    float w = td[d];
+                    for (int k = 0; k < half; k++)
+                        buf[k] += w * (buf[k + half] - buf[k]);
+                }
+                float d0 =
+                    f->decodificar && 2 * j + 1 < f->n_decodificar ? f->decodificar[2 * j] : 0.0f;
+                float d1 = f->decodificar && 2 * j + 1 < f->n_decodificar
+                               ? f->decodificar[2 * j + 1]
+                               : 1.0f;
+                acum[j] = d0 + (buf[0] / maximo) * (d1 - d0);
+            }
+            free(buf);
+            if (ent) {
+                ent->id = f->id;
+                ent->n = n;
+                ent->m = f->m;
+                memcpy(ent->x_bits, x_bits, (size_t)n * sizeof x_bits[0]);
+                for (j = 0; j < f->m; j++) ent->out[j] = acum[j];
+            }
+            for (j = 0; j < f->m && j < n_out; j++) out[j] = acum[j];
+            for (; j < n_out; j++) out[j] = 0.0f;
+            return;
+        }
+    }
     for (e = 0; e < esquinas; e++) {
         size_t indice = base_indice;
         float peso = 1.0f;

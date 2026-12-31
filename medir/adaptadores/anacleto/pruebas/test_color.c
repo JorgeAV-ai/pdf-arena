@@ -1031,6 +1031,89 @@ static void prueba_funcion_por_canal(void) {
     pdf_cerrar(d);
 }
 
+static void prueba_funcion_dieciseis(void) {
+    // Función muestreada de 16 entradas con 2 muestras por eje (65536 entradas RGB).
+    const size_t n_puntos = (size_t)1 << 16;
+    const size_t len = n_puntos * 3;
+    uint8_t *muestras = malloc(len);
+    size_t off[6] = {0};
+    Buf b = {0};
+    PdfDoc *d = NULL;
+    comprueba(muestras != NULL, "reserva muestras funcion_dieciseis");
+    if (!muestras) return;
+    for (size_t idx = 0; idx < n_puntos; idx++) {
+        uint32_t s = (uint32_t)(idx * UINT32_C(2654435761));
+        muestras[idx * 3 + 0] = (uint8_t)((s >> 24) & 0xffu);
+        muestras[idx * 3 + 1] = (uint8_t)((s >> 16) & 0xffu);
+        muestras[idx * 3 + 2] = (uint8_t)((s >> 8) & 0xffu);
+    }
+
+    b_texto(&b, "%PDF-1.4\n");
+    b_objeto(&b, off, 1, "<< /Type /Catalog /Pages 2 0 R /CS16 4 0 R >>");
+    b_objeto(&b, off, 2, "<< /Type /Pages /Kids [] /Count 0 >>");
+    off[3] = b.n;
+    b_texto(&b,
+            "3 0 obj\n<< /FunctionType 0 "
+            "/Domain [0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1] "
+            "/Range [0 1 0 1 0 1] "
+            "/Size [2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2] "
+            "/BitsPerSample 8 /Length 196608 >>\nstream\n");
+    b_datos(&b, (const char *)muestras, len);
+    b_texto(&b, "\nendstream\nendobj\n");
+    b_objeto(&b, off, 4,
+             "[/DeviceN [/T0 /T1 /T2 /T3 /T4 /T5 /T6 /T7 /T8 /T9 /T10 /T11 /T12 /T13 /T14 /T15] "
+             "/DeviceRGB 3 0 R]");
+    cerrar_pdf_buf(&b, off, 5);
+    if (abrir_pdf_buf(&b, &d, "temporal para funcion_dieciseis")) {
+        ColorEspacio *cs = color_espacio(d, pdf_dict_get(pdf_catalogo(d), "CS16"));
+        comprueba(cs != NULL, "DeviceN 16 tintas se crea");
+        if (cs) {
+            // Verifica que el plegado tensorial coincide con la suma multilineal
+            // directa en varias entradas fraccionarias.
+            for (int c = 0; c < 4; c++) {
+                float tintas[16];
+                float ref[3] = {0.0f, 0.0f, 0.0f};
+                uint8_t esperado[3];
+                for (int i = 0; i < 16; i++)
+                    tintas[i] = (float)((c * 17 + i * 29 + 7) % 97) / 97.0f;
+                for (size_t e = 0; e < n_puntos; e++) {
+                    float peso = 1.0f;
+                    for (int i = 0; i < 16; i++)
+                        peso *= ((e >> i) & 1u) ? tintas[i] : (1.0f - tintas[i]);
+                    for (int j = 0; j < 3; j++)
+                        ref[j] += peso * ((float)muestras[e * 3 + (size_t)j] / 255.0f);
+                }
+                for (int j = 0; j < 3; j++) {
+                    float v = ref[j] < 0.0f ? 0.0f : (ref[j] > 1.0f ? 1.0f : ref[j]);
+                    esperado[j] = (uint8_t)(v * 255.0f + 0.5f);
+                }
+                espera_rgb("funcion_dieciseis exactitud", cs, tintas, 16,
+                           esperado[0], esperado[1], esperado[2], 1);
+            }
+            // 20 000 llamadas ciclando 400 entradas distintas (prueba la caché).
+            uint8_t ref_rgb[400][3];
+            for (int k = 0; k < 20000; k++) {
+                int idx = k % 400;
+                float tintas[16];
+                uint8_t rgb[3];
+                for (int i = 0; i < 16; i++)
+                    tintas[i] = (float)((idx * 31 + i * 13 + 3) % 101) / 101.0f;
+                color_convertir(cs, tintas, 16, rgb);
+                if (k < 400) {
+                    memcpy(ref_rgb[idx], rgb, 3);
+                } else {
+                    comprueba(rgb_igual(rgb, ref_rgb[idx]),
+                              "funcion_dieciseis caché devuelve el mismo RGB");
+                }
+            }
+            color_espacio_libre(cs);
+        }
+        pdf_cerrar(d);
+    }
+    free(b.p);
+    free(muestras);
+}
+
 int main(void) {
     prueba_gray();
     prueba_rgb();
@@ -1055,6 +1138,7 @@ int main(void) {
     prueba_funcion_ciclica();
     prueba_devicen_cero_dominio_y_func4();
     prueba_funcion_trece();
+    prueba_funcion_dieciseis();
     prueba_devicen_cuarenta();
     prueba_funciones_cien();
     prueba_funcion_por_canal();
