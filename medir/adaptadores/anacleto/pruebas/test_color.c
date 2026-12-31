@@ -840,6 +840,197 @@ static void prueba_funcion_trece(void) {
     free(b.p);
 }
 
+static int eval_func4_cuarenta(void *ctx, const PdfObj *funcion, int nin, const float *in,
+                              int nout, float *out) {
+    (void)ctx;
+    (void)funcion;
+    if (nin == 40 && nout == 1 && in && out) {
+        out[0] = in[0];
+        return 1;
+    }
+    return 0;
+}
+
+// Abre un PDF mínimo escrito en `b` y deja el documento en *d. 1 si lo consiguió.
+static int abrir_pdf_buf(Buf *b, PdfDoc **d, const char *que) {
+    char ruta[4096];
+    const char *dir = getenv("TMPDIR");
+    size_t escrito = 0;
+    int fd;
+    if (!dir || !*dir) dir = ".";
+    snprintf(ruta, sizeof ruta, "%s/anacleto_color_XXXXXX", dir);
+    fd = mkstemp(ruta);
+    comprueba(fd >= 0, que);
+    if (fd < 0) return 0;
+    while (escrito < b->n) {
+        ssize_t r = write(fd, b->p + escrito, b->n - escrito);
+        if (r <= 0) break;
+        escrito += (size_t)r;
+    }
+    close(fd);
+    comprueba(escrito == b->n, "el PDF de prueba se escribe entero");
+    comprueba(pdf_abrir(ruta, d) == A_OK && *d != NULL, "abre el PDF de prueba");
+    unlink(ruta);
+    return *d != NULL;
+}
+
+static void cerrar_pdf_buf(Buf *b, size_t *off, int nobj) {
+    char linea[128];
+    size_t inicio = b->n;
+    int i, n;
+    n = snprintf(linea, sizeof linea, "xref\n0 %d\n0000000000 65535 f \n", nobj);
+    b_datos(b, linea, (size_t)n);
+    for (i = 1; i < nobj; i++) {
+        n = snprintf(linea, sizeof linea, "%010zu 00000 n \n", off[i]);
+        b_datos(b, linea, (size_t)n);
+    }
+    n = snprintf(linea, sizeof linea,
+                 "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%zu\n%%%%EOF\n",
+                 nobj, inicio);
+    b_datos(b, linea, (size_t)n);
+}
+
+static void prueba_devicen_cuarenta(void) {
+    enum { N_OBJ = 5 };
+    size_t off[N_OBJ] = {0};
+    Buf b = {0};
+    PdfDoc *d = NULL;
+    char dominio[256];
+    char cuerpo[384];
+    char nombres[512];
+    int i, n;
+    float tintas[40];
+    uint8_t rgb[3];
+
+    n = 0;
+    for (i = 0; i < 40; i++) n += snprintf(dominio + n, sizeof dominio - (size_t)n, "0 1 ");
+    snprintf(cuerpo, sizeof cuerpo,
+             "<< /FunctionType 4 /Domain [%s] /Range [0 1] /Length 2 >>\nstream\n{}\nendstream",
+             dominio);
+    n = 0;
+    for (i = 0; i < 40; i++)
+        n += snprintf(nombres + n, sizeof nombres - (size_t)n, "/A%d ", i);
+
+    b_texto(&b, "%PDF-1.4\n");
+    b_objeto(&b, off, 1, "<< /Type /Catalog /Pages 2 0 R /CS 4 0 R >>");
+    b_objeto(&b, off, 2, "<< /Type /Pages /Kids [] /Count 0 >>");
+    b_objeto(&b, off, 3, cuerpo);
+    {
+        char espacio[640];
+        snprintf(espacio, sizeof espacio, "[/DeviceN [%s] /DeviceGray 3 0 R]", nombres);
+        b_objeto(&b, off, 4, espacio);
+    }
+    cerrar_pdf_buf(&b, off, N_OBJ);
+    if (!abrir_pdf_buf(&b, &d, "temporal para DeviceN 40")) {
+        free(b.p);
+        return;
+    }
+    free(b.p);
+    color_funcion4(eval_func4_cuarenta, NULL);
+    {
+        ColorEspacio *cs = color_espacio(d, pdf_dict_get(pdf_catalogo(d), "CS"));
+        comprueba(cs != NULL && color_componentes(cs) == 40, "DeviceN 40 tintas se crea");
+        if (cs) {
+            for (i = 0; i < 40; i++) tintas[i] = 0.0f;
+            tintas[0] = 0.5f;
+            color_convertir(cs, tintas, 40, rgb);
+            comprueba(abs((int)rgb[0] - 128) <= 1 && rgb[0] == rgb[1] && rgb[1] == rgb[2],
+                      "DeviceN 40 convierte sin desbordar");
+            color_espacio_libre(cs);
+        }
+    }
+    color_funcion4(NULL, NULL);
+    pdf_cerrar(d);
+}
+
+static void prueba_funciones_cien(void) {
+    enum { N_OBJ = 13, RAMAS = 100, NIVELES = 8 };
+    size_t off[N_OBJ] = {0};
+    Buf b = {0};
+    PdfDoc *d = NULL;
+    char *cuerpo;
+    size_t cap = 16384;
+    int nivel, i, n;
+    const float medio[1] = {0.5f};
+    uint8_t rgb[3];
+
+    cuerpo = malloc(cap);
+    comprueba(cuerpo != NULL, "reserva el cuerpo de la función cosida");
+    if (!cuerpo) return;
+
+    b_texto(&b, "%PDF-1.4\n");
+    b_objeto(&b, off, 1, "<< /Type /Catalog /Pages 2 0 R /CS 12 0 R >>");
+    b_objeto(&b, off, 2, "<< /Type /Pages /Kids [] /Count 0 >>");
+    b_objeto(&b, off, 3, "<< /FunctionType 2 /Domain [0 1] /C0 [0.25] /C1 [0.25] /N 1 >>");
+    for (nivel = 0; nivel < NIVELES; nivel++) {
+        int hijo = 3 + nivel;
+        n = snprintf(cuerpo, cap, "<< /FunctionType 3 /Domain [0 1] /Functions [");
+        for (i = 0; i < RAMAS; i++)
+            n += snprintf(cuerpo + n, cap - (size_t)n, "%d 0 R ", hijo);
+        n += snprintf(cuerpo + n, cap - (size_t)n, "] /Bounds [");
+        for (i = 1; i < RAMAS; i++)
+            n += snprintf(cuerpo + n, cap - (size_t)n, "%.5f ", (double)i / RAMAS);
+        n += snprintf(cuerpo + n, cap - (size_t)n, "] /Encode [");
+        for (i = 0; i < RAMAS; i++)
+            n += snprintf(cuerpo + n, cap - (size_t)n, "0 1 ");
+        snprintf(cuerpo + n, cap - (size_t)n, "] >>");
+        b_objeto(&b, off, 4 + nivel, cuerpo);
+    }
+    b_objeto(&b, off, 12, "[/Separation /T /DeviceGray 11 0 R]");
+    cerrar_pdf_buf(&b, off, N_OBJ);
+    free(cuerpo);
+    if (!abrir_pdf_buf(&b, &d, "temporal para funciones cien")) {
+        free(b.p);
+        return;
+    }
+    free(b.p);
+    {
+        ColorEspacio *cs = color_espacio(d, pdf_dict_get(pdf_catalogo(d), "CS"));
+        comprueba(cs != NULL, "el DAG de cien ramas se carga");
+        if (cs) {
+            color_convertir(cs, medio, 1, rgb);
+            comprueba(abs((int)rgb[0] - 64) <= 1, "el DAG de cien ramas evalúa el tinte");
+            color_espacio_libre(cs);
+        }
+    }
+    pdf_cerrar(d);
+}
+
+static void prueba_funcion_por_canal(void) {
+    enum { N_OBJ = 7 };
+    size_t off[N_OBJ] = {0};
+    Buf b = {0};
+    PdfDoc *d = NULL;
+    ColorFuncion fn = NULL;
+    void *ctx = NULL;
+    const float t[1] = {0.3f};
+    float out[3] = {0, 0, 0};
+
+    b_texto(&b, "%PDF-1.4\n");
+    b_objeto(&b, off, 1, "<< /Type /Catalog /Pages 2 0 R /F 6 0 R >>");
+    b_objeto(&b, off, 2, "<< /Type /Pages /Kids [] /Count 0 >>");
+    b_objeto(&b, off, 3, "<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [1] /N 1 >>");
+    b_objeto(&b, off, 4, "<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [0] /N 1 >>");
+    b_objeto(&b, off, 5, "<< /FunctionType 2 /Domain [0 1] /C0 [0.5] /C1 [0.5] /N 1 >>");
+    b_objeto(&b, off, 6, "[3 0 R 4 0 R 5 0 R]");
+    cerrar_pdf_buf(&b, off, N_OBJ);
+    if (!abrir_pdf_buf(&b, &d, "temporal para función por canal")) {
+        free(b.p);
+        return;
+    }
+    free(b.p);
+    comprueba(color_funcion_cargar(d, pdf_dict_get(pdf_catalogo(d), "F"), &fn, &ctx) == 1,
+              "carga un array de tres funciones de una salida");
+    if (fn && ctx) {
+        comprueba(fn(ctx, 1, t, 3, out) == 1, "evalúa el array por canal");
+        comprueba(fabsf(out[0] - 1.0f) < 1e-5f && fabsf(out[1]) < 1e-5f &&
+                      fabsf(out[2] - 0.5f) < 1e-5f,
+                  "el array empaqueta las tres salidas");
+        color_funcion_libre(ctx);
+    }
+    pdf_cerrar(d);
+}
+
 int main(void) {
     prueba_gray();
     prueba_rgb();
@@ -864,6 +1055,9 @@ int main(void) {
     prueba_funcion_ciclica();
     prueba_devicen_cero_dominio_y_func4();
     prueba_funcion_trece();
+    prueba_devicen_cuarenta();
+    prueba_funciones_cien();
+    prueba_funcion_por_canal();
     if (fallos == 0) {
         printf("color: %d comprobaciones, todo correcto\n", comprobaciones);
         return 0;
