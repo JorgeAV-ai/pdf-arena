@@ -45,4 +45,8 @@ int cmap_decodificar(const CMap *cm, const uint8_t *s, size_t n, uint32_t *cid_o
 // escribió (0 si no hay mapeo o los argumentos no son válidos).
 int cmap_unicode(const CMap *cm, uint32_t cid_o_cod, uint32_t *uni_out, int max_uni);
 
+// Mapeo inverso CID -> escalar Unicode usando las tablas Adobe Uni*-UTF16-H
+// (0 si el ordering es desconocido o el CID no tiene entrada).
+uint32_t cmap_cid_a_unicode(const char *ordering, uint32_t cid);
+
 #endif  // CMAP_H

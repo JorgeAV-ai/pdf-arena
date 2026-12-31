@@ -5,8 +5,10 @@
 // cada rango y cada carácter coinciden exactamente con las definiciones de
 // Adobe, fusionando tramos contiguos y ordenando para búsqueda binaria O(log n).
 
+#include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 typedef struct {
@@ -14828,4 +14830,123 @@ int cmap_predef_decodificar(int id, const uint8_t *s, size_t n, uint32_t *cid_ou
     uint32_t cod = 0;
     for (uint8_t i = 0; i < mejor_len; i++) cod = (cod << 8) | s[i];
     return predef_busca_en_cadena(id, (uint8_t)(mejor_len - 1u), cod, cid_out);
+}
+
+#define CMAP_REV_MAX_CID 262144u
+
+typedef struct {
+    const char *cmap_nombre;
+    uint32_t *rev;
+    size_t len;
+} CMapRevTabla;
+
+static CMapRevTabla cmap_rev_tablas[4] = {
+    {"UniJIS-UTF16-H", NULL, 0},
+    {"UniGB-UTF16-H", NULL, 0},
+    {"UniCNS-UTF16-H", NULL, 0},
+    {"UniKS-UTF16-H", NULL, 0},
+};
+
+static pthread_once_t cmap_rev_once[4] = {
+    PTHREAD_ONCE_INIT,
+    PTHREAD_ONCE_INIT,
+    PTHREAD_ONCE_INIT,
+    PTHREAD_ONCE_INIT,
+};
+
+static void rev_poner(uint32_t *rev, size_t len, uint32_t cid, uint32_t u) {
+    if (cid == 0 || cid >= len || u == 0 || u > 0x10FFFFu ||
+        (u >= 0xD800u && u <= 0xDFFFu))
+        return;
+    uint32_t prev = rev[cid];
+    // Prefiere BMP sobre planos suplementarios y conserva la primera entrada de cada plano.
+    if (prev == 0 || (prev > 0xFFFFu && u <= 0xFFFFu))
+        rev[cid] = u;
+}
+
+static void rev_construir(int idx) {
+    int id = cmap_predef_buscar_id(cmap_rev_tablas[idx].cmap_nombre, NULL);
+    if (id < 0 || (size_t)id >= CMAP_PREDEFS_N) return;
+
+    // En cmap_predefs[], las entradas Uni*-UTF16-H (tipo == 1) guardan todos
+    // los escalares Unicode (BMP y suplementarios ya decodificados de pares
+    // subrogados) en rangos[0] y chars[0].
+    uint32_t max_cid = 0;
+    int cur = id;
+    for (int paso = 0; paso < 8 && cur >= 0 && (size_t)cur < CMAP_PREDEFS_N; paso++) {
+        const CMapPredefDef *d = &cmap_predefs[cur];
+        if (d->rangos[0]) {
+            for (uint32_t i = 0; i < d->n_rangos[0]; i++) {
+                const CMapPredefRango *r = &d->rangos[0][i];
+                if (r->lo > r->hi || r->cid >= CMAP_REV_MAX_CID) continue;
+                uint32_t span = r->hi - r->lo;
+                uint64_t end_cid = (uint64_t)r->cid + (uint64_t)span;
+                if (end_cid >= CMAP_REV_MAX_CID) end_cid = CMAP_REV_MAX_CID - 1u;
+                if ((uint32_t)end_cid > max_cid) max_cid = (uint32_t)end_cid;
+            }
+        }
+        if (d->chars[0]) {
+            for (uint32_t i = 0; i < d->n_chars[0]; i++) {
+                uint32_t cid = d->chars[0][i].cid;
+                if (cid < CMAP_REV_MAX_CID && cid > max_cid) max_cid = cid;
+            }
+        }
+        cur = d->padre;
+    }
+    if (max_cid == 0) return;
+
+    size_t len = (size_t)max_cid + 1u;
+    uint32_t *rev = (uint32_t *)calloc(len, sizeof *rev);
+    if (!rev) return;
+
+    cur = id;
+    for (int paso = 0; paso < 8 && cur >= 0 && (size_t)cur < CMAP_PREDEFS_N; paso++) {
+        const CMapPredefDef *d = &cmap_predefs[cur];
+        if (d->rangos[0]) {
+            for (uint32_t i = 0; i < d->n_rangos[0]; i++) {
+                const CMapPredefRango *r = &d->rangos[0][i];
+                if (r->lo > r->hi) continue;
+                uint32_t span = r->hi - r->lo;
+                for (uint32_t off = 0; ; off++) {
+                    if (r->cid > UINT32_MAX - off) break;
+                    uint32_t cid = r->cid + off;
+                    if (cid >= len) break;
+                    rev_poner(rev, len, cid, r->lo + off);
+                    if (off == span) break;
+                }
+            }
+        }
+        if (d->chars[0]) {
+            for (uint32_t i = 0; i < d->n_chars[0]; i++) {
+                const CMapPredefChar *c = &d->chars[0][i];
+                rev_poner(rev, len, c->cid, c->cod);
+            }
+        }
+        cur = d->padre;
+    }
+
+    cmap_rev_tablas[idx].rev = rev;
+    cmap_rev_tablas[idx].len = len;
+}
+
+static void rev_init_0(void) { rev_construir(0); }
+static void rev_init_1(void) { rev_construir(1); }
+static void rev_init_2(void) { rev_construir(2); }
+static void rev_init_3(void) { rev_construir(3); }
+
+uint32_t cmap_predef_cid_a_unicode(const char *ordering, uint32_t cid);
+
+uint32_t cmap_predef_cid_a_unicode(const char *ordering, uint32_t cid) {
+    if (!ordering || cid == 0) return 0;
+    int idx = -1;
+    if (strstr(ordering, "Japan") != NULL) idx = 0;
+    else if (strstr(ordering, "GB") != NULL) idx = 1;
+    else if (strstr(ordering, "CNS") != NULL) idx = 2;
+    else if (strstr(ordering, "Korea") != NULL) idx = 3;
+    else return 0;
+
+    static void (*const inits[4])(void) = {rev_init_0, rev_init_1, rev_init_2, rev_init_3};
+    (void)pthread_once(&cmap_rev_once[idx], inits[idx]);
+    if (!cmap_rev_tablas[idx].rev || cid >= cmap_rev_tablas[idx].len) return 0;
+    return cmap_rev_tablas[idx].rev[cid];
 }

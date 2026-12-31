@@ -476,24 +476,74 @@ static void prueba_usecmap_herencia_y_notdef(void) {
         "4 begincodespacerange\n"
         "<00> <7F>\n<C280> <DFBF>\n<E08080> <EFBFBF>\n<F0808080> <F4BFBFBF>\n"
         "endcodespacerange\n"
-        "3 begincidchar\n<41> 1\n<C3A1> 2\n<F09F9880> 3\nendcidchar\n"
+        "7 begincidchar\n"
+        "<20> 10\n<41> 1\n<C3A1> 2\n<D090> 11\n<E4B8AD> 12\n<F09F9880> 3\n<F09EA480> 13\n"
+        "endcidchar\n"
         "endcmap\n";
     CMap *u8 = parse_str(s_utf8);
     comprueba(u8 != NULL, "UTF-8 parse");
     if (u8) {
         uint32_t cid = 0;
         size_t cons = 0;
+        const uint8_t sp[] = {0x20, 0x41};
         const uint8_t b1[] = {0x41};
         const uint8_t b2[] = {0xC3, 0xA1};
+        const uint8_t b2_cyr[] = {0xD0, 0x90};
+        const uint8_t b3_cjk[] = {0xE4, 0xB8, 0xAD};
+        const uint8_t b3_unmap[] = {0xE4, 0xB8, 0xAE};
         const uint8_t b4[] = {0xF0, 0x9F, 0x98, 0x80};
+        const uint8_t b4_adlam[] = {0xF0, 0x9E, 0xA4, 0x80};
+        comprueba(cmap_decodificar(u8, sp, sizeof sp, &cid, &cons) == 1 && cid == 10u && cons == 1,
+                  "UTF-8 1 byte 0x20");
         comprueba(cmap_decodificar(u8, b1, 1, &cid, &cons) == 1 && cid == 1u && cons == 1,
-                  "UTF-8 1 byte");
+                  "UTF-8 1 byte 0x41");
         comprueba(cmap_decodificar(u8, b2, 2, &cid, &cons) == 1 && cid == 2u && cons == 2,
-                  "UTF-8 2 bytes");
+                  "UTF-8 2 bytes Latin");
+        comprueba(cmap_decodificar(u8, b2_cyr, 2, &cid, &cons) == 1 && cid == 11u && cons == 2,
+                  "UTF-8 2 bytes Cyrillic");
+        comprueba(cmap_decodificar(u8, b3_cjk, 3, &cid, &cons) == 1 && cid == 12u && cons == 3,
+                  "UTF-8 3 bytes CJK");
+        comprueba(cmap_decodificar(u8, b3_unmap, 3, &cid, &cons) == 0 && cons == 3,
+                  "UTF-8 3 bytes sin mapeo consume 3");
         comprueba(cmap_decodificar(u8, b4, 4, &cid, &cons) == 1 && cid == 3u && cons == 4,
-                  "UTF-8 4 bytes");
+                  "UTF-8 4 bytes emoji");
+        comprueba(cmap_decodificar(u8, b4_adlam, 4, &cid, &cons) == 1 && cid == 13u && cons == 4,
+                  "UTF-8 4 bytes Adlam");
         cmap_libre(u8);
     }
+}
+
+static void prueba_cid_a_unicode(void) {
+    // Japan1 (UniJIS-UTF16-H): BMP y planos suplementarios desde cmap_datos.c.
+    comprueba(cmap_cid_a_unicode("Japan1", 1u) == 0x20u, "Japan1 CID 1 -> U+0020");
+    comprueba(cmap_cid_a_unicode("Japan1", 34u) == 0x41u, "Japan1 CID 34 -> U+0041");
+    comprueba(cmap_cid_a_unicode("Japan1", 10004u) == 0x1F110u, "Japan1 CID 10004 -> U+1F110");
+    comprueba(cmap_cid_a_unicode("Japan1", 17671u) == 0x22B4Fu, "Japan1 CID 17671 -> U+22B4F");
+
+    // GB1 (UniGB-UTF16-H): BMP y planos suplementarios desde cmap_datos.c.
+    comprueba(cmap_cid_a_unicode("GB1", 1u) == 0x20u, "GB1 CID 1 -> U+0020");
+    comprueba(cmap_cid_a_unicode("GB1", 34u) == 0x41u, "GB1 CID 34 -> U+0041");
+    comprueba(cmap_cid_a_unicode("GB1", 30382u) == 0x23C97u, "GB1 CID 30382 -> U+23C97");
+    comprueba(cmap_cid_a_unicode("GB1", 30561u) == 0x2CDADu, "GB1 CID 30561 -> U+2CDAD");
+
+    // CNS1 (UniCNS-UTF16-H): BMP y planos suplementarios desde cmap_datos.c.
+    comprueba(cmap_cid_a_unicode("CNS1", 1u) == 0x20u, "CNS1 CID 1 -> U+0020");
+    comprueba(cmap_cid_a_unicode("CNS1", 34u) == 0x41u, "CNS1 CID 34 -> U+0041");
+    comprueba(cmap_cid_a_unicode("CNS1", 17884u) == 0x20D7Eu, "CNS1 CID 17884 -> U+20D7E");
+    comprueba(cmap_cid_a_unicode("CNS1", 18594u) == 0x289E7u, "CNS1 CID 18594 -> U+289E7");
+
+    // Korea1 (UniKS-UTF16-H): solo BMP en Adobe UniKS-UTF16-H.
+    comprueba(cmap_cid_a_unicode("Korea1", 1u) == 0x20u, "Korea1 CID 1 -> U+0020");
+    comprueba(cmap_cid_a_unicode("Korea1", 34u) == 0x41u, "Korea1 CID 34 -> U+0041");
+    comprueba(cmap_cid_a_unicode("Korea1", 1026u) == 0x0401u, "Korea1 CID 1026 -> U+0401");
+    comprueba(cmap_cid_a_unicode("Korea1", 264u) == 0xFF01u, "Korea1 CID 264 -> U+FF01");
+
+    // Casos borde / desconocidos.
+    comprueba(cmap_cid_a_unicode("Identity", 1u) == 0u, "Identity -> 0");
+    comprueba(cmap_cid_a_unicode(NULL, 1u) == 0u, "NULL ordering -> 0");
+    comprueba(cmap_cid_a_unicode("Unknown1", 1u) == 0u, "Unknown1 -> 0");
+    comprueba(cmap_cid_a_unicode("Japan1", 0u) == 0u, "CID 0 -> 0");
+    comprueba(cmap_cid_a_unicode("Japan1", 999999u) == 0u, "CID fuera de rango -> 0");
 }
 
 int main(void) {
@@ -506,6 +556,7 @@ int main(void) {
     prueba_borde();
     prueba_predef_cjk_y_1byte();
     prueba_usecmap_herencia_y_notdef();
+    prueba_cid_a_unicode();
     if (fallos) {
         fprintf(stderr, "%d fallo(s)\n", fallos);
         return 1;

@@ -21,6 +21,7 @@ int cmap_predef_buscar_id(const char *nombre, int *wmode_out);
 int cmap_predef_wmode(int id);
 int cmap_predef_decodificar(int id, const uint8_t *s, size_t n, uint32_t *cid_out,
                             size_t *consumidos);
+uint32_t cmap_predef_cid_a_unicode(const char *ordering, uint32_t cid);
 
 typedef struct {
     uint8_t lo[4];
@@ -1402,4 +1403,8 @@ int cmap_unicode(const CMap *cm, uint32_t cid_o_cod, uint32_t *uni_out, int max_
         if (n > 0) return n;
     }
     return 0;
+}
+
+uint32_t cmap_cid_a_unicode(const char *ordering, uint32_t cid) {
+    return cmap_predef_cid_a_unicode(ordering, cid);
 }
