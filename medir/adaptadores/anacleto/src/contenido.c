@@ -2898,7 +2898,7 @@ static void mostrar(Interprete *it, const unsigned char *s, size_t n) {
     int mr = e->modo_render;
     int rellena_t = (mr == 0 || mr == 2 || mr == 4 || mr == 6);
     int traza_t = (mr == 1 || mr == 2 || mr == 5 || mr == 6);
-    int usa_patron_r = e->hay_patron_r && e->patron_r && rellena_t;
+    int usa_patron_r = e->hay_patron_r && rellena_t;
     int usa_patron_t = e->hay_patron_t && e->patron_t && traza_t &&
                        it->disp->trazar_patron != NULL;
     int oculto = it->oc_oculto > 0;

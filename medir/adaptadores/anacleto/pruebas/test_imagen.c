@@ -69,6 +69,12 @@ static uint8_t *copiar_datos(const uint8_t *p, size_t n) {
     return c;
 }
 
+AEstado pdf_imagen_fuente_def(PdfDoc *d, const PdfObj *obj, FuenteImagen *f,
+                              const PdfObj *const def_cs[3]) {
+    (void)def_cs;
+    return pdf_imagen_fuente(d, obj, f);
+}
+
 AEstado pdf_imagen_fuente(PdfDoc *d, const PdfObj *obj, FuenteImagen *f) {
     (void)d;
     *f = *(const FuenteImagen *)obj;
