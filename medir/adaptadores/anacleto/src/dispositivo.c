@@ -336,6 +336,7 @@ typedef struct {
 typedef struct {
     const PdfObj *objeto;
     Sombra *sombra;
+    Sombra *sombra_directa;
     SombraPdf datos;
     FuncionPdf *funcion;
     int ncomp;
@@ -7702,11 +7703,19 @@ static SombraGuardada *sombra_de_objeto(DispositivoAnacleto *d, const PdfObj *ob
         sombra_pdf_libre(&sp);
         return NULL;
     }
+    Sombra *s_dir = NULL;
+    if (def.tipo == SOMBRA_FUNCION && !def.fn_lote &&
+        sp.funcion && sp.funcion->tipo == 4 && sp.funcion->jit) {
+        SombraDef def_dir = def;
+        def_dir.fn_lote = evalua_sombra_lote;
+        s_dir = sombra_preparar(&def_dir);
+    }
     if (d->n_sombras == d->cap_sombras) {
         size_t nc = d->cap_sombras ? d->cap_sombras * 2 : 4;
         SombraGuardada *p = a_realloc(d->sombras, nc * sizeof *p);
         if (!p) {
             sombra_destruir(s);
+            if (s_dir) sombra_destruir(s_dir);
             sombra_pdf_libre(&sp);
             return NULL;
         }
@@ -7716,6 +7725,7 @@ static SombraGuardada *sombra_de_objeto(DispositivoAnacleto *d, const PdfObj *ob
     SombraGuardada *g = &d->sombras[d->n_sombras++];
     g->objeto = obj;
     g->sombra = s;
+    g->sombra_directa = s_dir;
     g->datos = sp;
     g->funcion = sp.funcion;
     g->ncomp = def.ncomp;
@@ -7891,16 +7901,11 @@ static void sombreado_interno(DispositivoAnacleto *d, const Sombreado *s,
         PERFIL(PERFIL_SOMBREAR, perfil_ns_desde(t0));
         return;
     }
-    SombraDef def_ef = *g->sombra;
-    const SombraDef *sdef = g->sombra;
-    double sw_px = srect.x1 - srect.x0, sh_px = srect.y1 - srect.y0;
-    if (sdef->tipo == SOMBRA_FUNCION && !sdef->fn_lote &&
-        g->funcion && g->funcion->tipo == 4 && g->funcion->jit &&
-        sw_px * sh_px > 131072.0) {
-        def_ef.fn_lote = evalua_sombra_lote;
-        sdef = &def_ef;
-    }
-    sombra_pintar_paralelo(&ls, sdef, m_base, srect,
+    const Sombra *s_use = (g->sombra_directa &&
+                           (srect.x1 - srect.x0) * (srect.y1 - srect.y0) > 131072.0)
+                              ? g->sombra_directa
+                              : g->sombra;
+    sombra_pintar_paralelo(&ls, s_use, m_base, srect,
                            g->funcion ? evalua_sombra : NULL, &ev,
                            d->pool ? pool_nucleos(d->pool) : 1);
     PERFIL(PERFIL_SOMBREAR, perfil_ns_desde(t0));
@@ -14450,6 +14455,7 @@ void dispositivo_libre(Dispositivo *base) {
     for (int i = 0; i < 3; i++) fuente_libre(d->cjk_fuente[i]);
     for (size_t i = 0; i < d->n_sombras; i++) {
         sombra_destruir(d->sombras[i].sombra);
+        if (d->sombras[i].sombra_directa) sombra_destruir(d->sombras[i].sombra_directa);
         sombra_pdf_libre(&d->sombras[i].datos);
     }
     free(d->sombras);
