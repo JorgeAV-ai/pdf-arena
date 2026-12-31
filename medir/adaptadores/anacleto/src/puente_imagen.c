@@ -584,6 +584,8 @@ static AEstado imagen_fuente_int(PdfDoc *d, const PdfObj *obj, FuenteImagen *f,
     if (!leer_entero(pdf_dict_get(obj, "Width"), &v) || v <= 0) return A_ERR_FORMATO;
     if (v > INT32_MAX) return A_ERR_LIMITE;
     f->ancho = v;
+    // Height es el de la muestra, no el tamaño dibujado: una imagen de 1 px
+    // de alto puede ocupar menos de un píxel en el lienzo y no se descarta.
     if (!leer_entero(pdf_dict_get(obj, "Height"), &v) || v <= 0) return A_ERR_FORMATO;
     if (v > INT32_MAX) return A_ERR_LIMITE;
     f->alto = v;

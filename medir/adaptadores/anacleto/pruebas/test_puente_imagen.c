@@ -815,6 +815,27 @@ static void prueba_smask_manda_y_matte(void) {
     pdf_cerrar(d);
 }
 
+static void prueba_imagen_2x2_conserva_alto(void) {
+    static const uint8_t datos[12] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+    Buf c[1] = {{0}};
+    objeto_imagen(&c[0],
+                  "/Width 2 /Height 2 /BitsPerComponent 8 /ColorSpace /DeviceRGB",
+                  datos, sizeof datos);
+    PdfDoc *d = abrir_pdf(c, 1);
+    FuenteImagen f = {0};
+    b_liberar(&c[0]);
+    COMPROBAR(d != NULL);
+    if (!d) return;
+    COMPROBAR(pdf_imagen_fuente(d, imagen_de(d, 1), &f) == A_OK);
+    COMPROBAR_IGUAL(f.ancho, 2);
+    COMPROBAR_IGUAL(f.alto, 2);
+    COMPROBAR(f.datos != NULL && f.n_datos == sizeof datos);
+    COMPROBAR_IGUAL(f.bpc, 8);
+    COMPROBAR_IGUAL(f.componentes, 3);
+    liberar_fuente(&f);
+    pdf_cerrar(d);
+}
+
 int main(void) {
     prueba_rgb_decode();
     prueba_indexed();
@@ -829,6 +850,7 @@ int main(void) {
     prueba_colores_y_mask_anidada();
     prueba_smask_1bit_y_mask_gray();
     prueba_smask_manda_y_matte();
+    prueba_imagen_2x2_conserva_alto();
     printf("%d comprobaciones, %d fallos\n", comprobaciones, fallos);
     return fallos ? 1 : 0;
 }
