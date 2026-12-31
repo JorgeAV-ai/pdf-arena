@@ -3252,7 +3252,7 @@ static void aplica_extgstate(Interprete *it, const PdfObj *eg) {
         const PdfObj *fase = pdf_array_get(o, 1);
         int k = arr && pdf_tipo(arr) == PDF_ARRAY ? pdf_array_len(arr) : 0;
         if (k > 16384) k = 16384;
-        double g_tmp[64];
+        double g_tmp[64] = {0};
         double *g_buf = k > 64 ? (double *)malloc((size_t)k * sizeof(double)) : g_tmp;
         if (!g_buf) {
             g_buf = g_tmp;
@@ -5148,7 +5148,7 @@ static void ejecuta(Interprete *it, const Token *t) {
             if (arr && arr->tipo == V_ARRAY) {
                 int k = arr->u.lista.n;
                 if (k > 16384) k = 16384;
-                double g_tmp[64];
+                double g_tmp[64] = {0};
                 double *g_buf = k > 64 ? (double *)malloc((size_t)k * sizeof(double)) : g_tmp;
                 if (!g_buf) {
                     g_buf = g_tmp;
