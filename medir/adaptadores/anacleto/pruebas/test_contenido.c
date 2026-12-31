@@ -20,7 +20,7 @@ typedef struct {
     int fallos;
 
     int n_rellenar, n_trazar, n_recortar, n_texto, n_imagen, n_sombreado;
-    int n_patron;
+    int n_patron, n_trazar_patron;
     const PdfObj *ultimo_patron;
     Matriz ultima_matriz_patron;
     Color ultimo_color_base;
@@ -201,6 +201,28 @@ static void cb_rellenar_patron(void *ctx, const RutaContenido *ruta, int regla,
     g->ultimo_sin_color = patron ? patron->sin_color : 0;
 }
 
+static void cb_trazar_patron(void *ctx, const RutaContenido *ruta,
+                             const PatronRelleno *patron, double opacidad,
+                             double grosor_u, int extremo, int union_,
+                             double inglete, const double *guion_u, int n_guion,
+                             double fase_u, Matriz ctm, const Clip *clip) {
+    Grabador *g = (Grabador *)ctx;
+    (void)ruta;
+    (void)opacidad;
+    (void)grosor_u;
+    (void)extremo;
+    (void)union_;
+    (void)inglete;
+    (void)guion_u;
+    (void)n_guion;
+    (void)fase_u;
+    (void)ctm;
+    (void)clip;
+    g->n_trazar_patron++;
+    g->ultimo_patron = patron ? patron->objeto : NULL;
+    g->ultima_matriz_patron = patron ? patron->matriz : (Matriz){0, 0, 0, 0, 0, 0};
+}
+
 static void cb_grupo_inicio(void *ctx, const Grupo *grupo) {
     Grabador *g = (Grabador *)ctx;
     if (grupo && g->n_grupos < 8) {
@@ -245,6 +267,7 @@ static Dispositivo dispositivo_grabador(void) {
     d.grupo_inicio = cb_grupo_inicio;
     d.grupo_fin = cb_grupo_fin;
     d.rellenar_patron = cb_rellenar_patron;
+    d.trazar_patron = cb_trazar_patron;
     d.grupo_knockout = cb_grupo_knockout;
     return d;
 }
@@ -1208,8 +1231,8 @@ static void prueba_v060_contenido(void) {
             Dispositivo d = dispositivo_grabador();
             e = contenido_ejecutar(doc, pag, &d, &g);
             comprueba(&g, e == A_OK, "v060: ejecutar");
-            // ISO 32000-1 §9.3.6: Type 3 ignora Tr -> 3 rellenos 'A' + 1 rect final = 4.
-            comprueba(&g, g.n_rellenar == 4, "type3 3Tr: 3 glifos dibujados + rect final");
+            // ISO 32000-1 §9.3.6: 3 Tr oculta Type 3 -> 0 glifos ocultos + 1 'A' visible + 1 rect final = 2.
+            comprueba(&g, g.n_rellenar == 2, "type3 3Tr: 1 glifo visible + rect final");
             // /DefaultRGB con Gamma 4.0 lleva 0.5 lineal a 0.0625 -> ~0.278 sRGB (sin DefaultRGB sería 0.5).
             comprueba(&g, g.ultimo_color.r > 0.15f && g.ultimo_color.r < 0.38f,
                       "DefaultRGB: convierte color via CalRGB");
@@ -1267,8 +1290,8 @@ static void prueba_v060_contenido(void) {
         if (pag) {
             Dispositivo d = dispositivo_grabador();
             e = contenido_ejecutar(doc, pag, &d, &g);
-            // ISO 32000-1 §9.3.6: Type 3 ignora Tr -> se dibujan los 3 glifos 'A'.
-            comprueba(&g, e == A_OK && g.n_rellenar == 3, "v060_t3: 3 glifos dibujados");
+            // ISO 32000-1 §9.3.6: 3 Tr oculta los 2 primeros 'A' manteniendo su avance -> solo 1 'A' visible.
+            comprueba(&g, e == A_OK && g.n_rellenar == 1, "v060_t3: 1 glifo visible tras 3 Tr");
             comprueba(&g, cerca(g.ultima_caja_ruta.x0, 10.0) &&
                               cerca(g.ultima_caja_ruta.x1, 11.0),
                       "v060_t3: avance 3 Tr por d1 = 10.0");
@@ -1453,8 +1476,8 @@ static void prueba_type3_modo_3(void) {
     if (pag) {
         Dispositivo d = dispositivo_grabador();
         e = contenido_ejecutar(doc, pag, &d, &g);
-        comprueba(&g, e == A_OK && g.n_rellenar == 1,
-                  "type3_modo3: Type3 pinta su CharProc bajo 3 Tr");
+        comprueba(&g, e == A_OK && g.n_rellenar == 0,
+                  "type3_modo3: Type3 oculta su CharProc bajo 3 Tr");
         pdf_pagina_libre(pag);
     }
     pdf_cerrar(doc);
@@ -1808,6 +1831,239 @@ static void prueba_texto_grosor_ctm(void) {
               "texto guion ctm: guiones [5 2.5] fase 1.0");
 }
 
+static void prueba_guion_mil(void) {
+    Grabador g;
+    memset(&g, 0, sizeof g);
+    Salida s;
+    memset(&s, 0, sizeof s);
+    salida_texto(&s, "q [");
+    for (int i = 0; i < 1202; i++) salida_texto(&s, "%d ", (i & 1) ? 2 : 3);
+    salida_texto(&s, "] 1 d q [5 5] 0 d 0 0 m 100 0 l S Q 0 0 m 100 0 l S Q");
+    Dispositivo d = dispositivo_grabador();
+    AEstado e = contenido_ejecutar_bytes(NULL, (const uint8_t *)s.datos, s.n, NULL, &d, &g, NULL);
+    comprueba(&g, e == A_OK && g.n_trazar == 2, "guion_mil: ejecuta 2 trazos");
+    comprueba(&g, g.ultimo_n_guion == 1202 && cerca(g.ultima_fase, 1.0),
+              "guion_mil: conserva 1202 guiones tras q/Q");
+}
+
+static void prueba_mosaico_anclado(void) {
+    Grabador g;
+    memset(&g, 0, sizeof g);
+    Salida s;
+    memset(&s, 0, sizeof s);
+    size_t off[8] = {0};
+    salida_texto(&s, "%%PDF-1.7\n");
+    off[1] = s.n;
+    salida_texto(&s, "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+    off[2] = s.n;
+    salida_texto(&s, "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+    off[3] = s.n;
+    salida_texto(&s,
+                 "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] "
+                 "/Resources << /Pattern << /P1 5 0 R >> /XObject << /F1 6 0 R >> >> "
+                 "/Contents 4 0 R >>\nendobj\n");
+    static const char cont[] = "/Pattern cs /P1 scn 1 0 0 1 50 0 cm /F1 Do";
+    off[4] = s.n;
+    salida_texto(&s, "4 0 obj\n<< /Length %zu >>\nstream\n%s\nendstream\nendobj\n",
+                 sizeof cont - 1, cont);
+    static const char pat[] = "0 0 10 10 re f";
+    off[5] = s.n;
+    salida_texto(&s,
+                 "5 0 obj\n<< /Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 "
+                 "/BBox [0 0 10 10] /XStep 10 /YStep 10 /Length %zu >>\nstream\n%s\nendstream\nendobj\n",
+                 sizeof pat - 1, pat);
+    static const char frm[] = "0 0 20 20 re f";
+    off[6] = s.n;
+    salida_texto(&s,
+                 "6 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 20 20] "
+                 "/Length %zu >>\nstream\n%s\nendstream\nendobj\n",
+                 sizeof frm - 1, frm);
+    size_t inicio = s.n;
+    salida_texto(&s, "xref\n0 7\n0000000000 65535 f \n");
+    for (int i = 1; i <= 6; i++) salida_texto(&s, "%010zu 00000 n \n", off[i]);
+    salida_texto(&s, "trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n%zu\n%%%%EOF\n", inicio);
+
+    char ruta[4096];
+    int listo = salida_temporal(&s, ruta, sizeof ruta);
+    comprueba(&g, listo, "mosaico_anclado: pdf temporal");
+    if (!listo) return;
+    PdfDoc *doc = NULL;
+    AEstado e = pdf_abrir(ruta, &doc);
+    unlink(ruta);
+    comprueba(&g, e == A_OK && doc != NULL, "mosaico_anclado: abrir pdf");
+    if (!doc) return;
+    PdfPagina *pag = pdf_pagina(doc, 1);
+    if (pag) {
+        Dispositivo d = dispositivo_grabador();
+        e = contenido_ejecutar(doc, pag, &d, &g);
+        comprueba(&g, e == A_OK && g.n_patron == 1 && cerca(g.ultima_matriz_patron.e, 0.0),
+                  "mosaico_anclado: patron queda anclado en ctm de scn");
+        pdf_pagina_libre(pag);
+    }
+    pdf_cerrar(doc);
+}
+
+static void prueba_texto_se_tapa(void) {
+    Grabador g;
+    memset(&g, 0, sizeof g);
+    Salida s;
+    memset(&s, 0, sizeof s);
+    size_t off[7] = {0};
+    salida_texto(&s, "%%PDF-1.7\n");
+    off[1] = s.n;
+    salida_texto(&s, "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+    off[2] = s.n;
+    salida_texto(&s, "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+    off[3] = s.n;
+    salida_texto(&s,
+                 "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] "
+                 "/Resources << /ExtGState << /GS1 5 0 R >> >> /Contents 4 0 R >>\nendobj\n");
+    static const char cont[] = "BT /F1 12 Tf (A) Tj /GS1 gs (B) Tj ET";
+    off[4] = s.n;
+    salida_texto(&s, "4 0 obj\n<< /Length %zu >>\nstream\n%s\nendstream\nendobj\n",
+                 sizeof cont - 1, cont);
+    off[5] = s.n;
+    salida_texto(&s, "5 0 obj\n<< /Type /ExtGState /ca 0.5 >>\nendobj\n");
+    size_t inicio = s.n;
+    salida_texto(&s, "xref\n0 6\n0000000000 65535 f \n");
+    for (int i = 1; i <= 5; i++) salida_texto(&s, "%010zu 00000 n \n", off[i]);
+    salida_texto(&s, "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n%zu\n%%%%EOF\n", inicio);
+
+    char ruta[4096];
+    int listo = salida_temporal(&s, ruta, sizeof ruta);
+    comprueba(&g, listo, "texto_se_tapa: pdf temporal");
+    if (!listo) return;
+    PdfDoc *doc = NULL;
+    AEstado e = pdf_abrir(ruta, &doc);
+    unlink(ruta);
+    comprueba(&g, e == A_OK && doc != NULL, "texto_se_tapa: abrir pdf");
+    if (!doc) return;
+    PdfPagina *pag = pdf_pagina(doc, 1);
+    if (pag) {
+        Dispositivo d = dispositivo_grabador();
+        e = contenido_ejecutar(doc, pag, &d, &g);
+        comprueba(&g, e == A_OK && g.n_grupos >= 1 && g.knockouts[0] == 1,
+                  "texto_se_tapa: abre grupo knockout desde primer glifo si hay gs en BT");
+        pdf_pagina_libre(pag);
+    }
+    pdf_cerrar(doc);
+}
+
+static void prueba_mascara_de_imagen_manda(void) {
+    Grabador g;
+    memset(&g, 0, sizeof g);
+    Salida s;
+    memset(&s, 0, sizeof s);
+    size_t off[9] = {0};
+    salida_texto(&s, "%%PDF-1.7\n");
+    off[1] = s.n;
+    salida_texto(&s, "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+    off[2] = s.n;
+    salida_texto(&s, "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+    off[3] = s.n;
+    salida_texto(&s,
+                 "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] "
+                 "/Resources << /ExtGState << /GS1 5 0 R >> /XObject << /Im1 6 0 R >> >> "
+                 "/Contents 4 0 R >>\nendobj\n");
+    static const char cont[] = "/GS1 gs /Im1 Do";
+    off[4] = s.n;
+    salida_texto(&s, "4 0 obj\n<< /Length %zu >>\nstream\n%s\nendstream\nendobj\n",
+                 sizeof cont - 1, cont);
+    off[5] = s.n;
+    salida_texto(&s, "5 0 obj\n<< /Type /ExtGState /SMask << /S /Alpha /G 7 0 R >> >>\nendobj\n");
+    static const char px[] = "\xff";
+    off[6] = s.n;
+    salida_texto(&s,
+                 "6 0 obj\n<< /Type /XObject /Subtype /Image /Width 1 /Height 1 "
+                 "/ColorSpace /DeviceGray /BitsPerComponent 8 /SMask 8 0 R /Length 1 >>\nstream\n%s\nendstream\nendobj\n",
+                 px);
+    static const char fg[] = "0 0 10 10 re f";
+    off[7] = s.n;
+    salida_texto(&s,
+                 "7 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 10 10] "
+                 "/Length %zu >>\nstream\n%s\nendstream\nendobj\n",
+                 sizeof fg - 1, fg);
+    off[8] = s.n;
+    salida_texto(&s,
+                 "8 0 obj\n<< /Type /XObject /Subtype /Image /Width 1 /Height 1 "
+                 "/ColorSpace /DeviceGray /BitsPerComponent 8 /Length 1 >>\nstream\n%s\nendstream\nendobj\n",
+                 px);
+    size_t inicio = s.n;
+    salida_texto(&s, "xref\n0 9\n0000000000 65535 f \n");
+    for (int i = 1; i <= 8; i++) salida_texto(&s, "%010zu 00000 n \n", off[i]);
+    salida_texto(&s, "trailer\n<< /Size 9 /Root 1 0 R >>\nstartxref\n%zu\n%%%%EOF\n", inicio);
+
+    char ruta[4096];
+    int listo = salida_temporal(&s, ruta, sizeof ruta);
+    comprueba(&g, listo, "mascara_imagen_manda: pdf temporal");
+    if (!listo) return;
+    PdfDoc *doc = NULL;
+    AEstado e = pdf_abrir(ruta, &doc);
+    unlink(ruta);
+    comprueba(&g, e == A_OK && doc != NULL, "mascara_imagen_manda: abrir pdf");
+    if (!doc) return;
+    PdfPagina *pag = pdf_pagina(doc, 1);
+    if (pag) {
+        Dispositivo d = dispositivo_grabador();
+        e = contenido_ejecutar(doc, pag, &d, &g);
+        comprueba(&g, e == A_OK && g.n_imagen == 1 && (g.n_grupos == 0 || g.con_mascara[0] == 0),
+                  "mascara_imagen_manda: SMask de imagen suprime SMask de ExtGState");
+        pdf_pagina_libre(pag);
+    }
+    pdf_cerrar(doc);
+}
+
+static void prueba_contorno_con_mosaico(void) {
+    Grabador g;
+    memset(&g, 0, sizeof g);
+    Salida s;
+    memset(&s, 0, sizeof s);
+    size_t off[7] = {0};
+    salida_texto(&s, "%%PDF-1.7\n");
+    off[1] = s.n;
+    salida_texto(&s, "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+    off[2] = s.n;
+    salida_texto(&s, "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+    off[3] = s.n;
+    salida_texto(&s,
+                 "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] "
+                 "/Resources << /Pattern << /P1 5 0 R >> >> /Contents 4 0 R >>\nendobj\n");
+    static const char cont[] = "/Pattern CS /P1 SCN BT /F1 20 Tf 2 Tr (A) Tj ET";
+    off[4] = s.n;
+    salida_texto(&s, "4 0 obj\n<< /Length %zu >>\nstream\n%s\nendstream\nendobj\n",
+                 sizeof cont - 1, cont);
+    static const char pat[] = "0 0 10 10 re f";
+    off[5] = s.n;
+    salida_texto(&s,
+                 "5 0 obj\n<< /Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 "
+                 "/BBox [0 0 10 10] /XStep 10 /YStep 10 /Length %zu >>\nstream\n%s\nendstream\nendobj\n",
+                 sizeof pat - 1, pat);
+    size_t inicio = s.n;
+    salida_texto(&s, "xref\n0 6\n0000000000 65535 f \n");
+    for (int i = 1; i <= 5; i++) salida_texto(&s, "%010zu 00000 n \n", off[i]);
+    salida_texto(&s, "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n%zu\n%%%%EOF\n", inicio);
+
+    char ruta[4096];
+    int listo = salida_temporal(&s, ruta, sizeof ruta);
+    comprueba(&g, listo, "contorno_mosaico: pdf temporal");
+    if (!listo) return;
+    PdfDoc *doc = NULL;
+    AEstado e = pdf_abrir(ruta, &doc);
+    unlink(ruta);
+    comprueba(&g, e == A_OK && doc != NULL, "contorno_mosaico: abrir pdf");
+    if (!doc) return;
+    PdfPagina *pag = pdf_pagina(doc, 1);
+    if (pag) {
+        Dispositivo d = dispositivo_grabador();
+        e = contenido_ejecutar(doc, pag, &d, &g);
+        comprueba(&g, e == A_OK && g.n_trazar_patron == 1 && g.n_texto == 1 &&
+                          g.ultimo_modo_render == 0,
+                  "contorno_mosaico: traza contorno con patron y rellena con texto mr=0");
+        pdf_pagina_libre(pag);
+    }
+    pdf_cerrar(doc);
+}
+
 int main(void) {
     prueba_camino();
     prueba_ctm();
@@ -1851,6 +2107,11 @@ int main(void) {
     prueba_wt25b();
     prueba_v060_contenido();
     prueba_texto_grosor_ctm();
+    prueba_guion_mil();
+    prueba_mosaico_anclado();
+    prueba_texto_se_tapa();
+    prueba_mascara_de_imagen_manda();
+    prueba_contorno_con_mosaico();
     printf("pruebas de contenido: %d fallos\n", fallos_totales);
     return fallos_totales ? 1 : 0;
 }

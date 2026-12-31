@@ -887,21 +887,30 @@ typedef struct {
 // ------------------------------------------------------------------ estado
 
 typedef struct {
+    int refs;
+    int n;
+    double v[];
+} GuionLargo;
+
+typedef struct {
     Matriz ctm;
     Color relleno, trazo;
     Espacio esp_relleno, esp_trazo;
     // Patrón de relleno vigente (scn con espacio /Pattern), ya resuelto.
     const PdfObj *patron_r;
     Color color_base_r;  // color base de un patrón no coloreado
+    Matriz patron_r_ctm;
     int hay_patron_r;
     int sin_color_r;
     // Patrón de trazo vigente (SCN con espacio /Pattern), ya resuelto.
     const PdfObj *patron_t;
     Color color_base_t;
+    Matriz patron_t_ctm;
     int hay_patron_t;
     int sin_color_t;
     double grosor, inglete, fase;
     double guion[64];
+    GuionLargo *guion_largo;
     int n_guion;
     int extremo, union_;
     double opacidad_r, opacidad_t;
@@ -941,6 +950,7 @@ typedef struct {
     int profundo;
     int datos_libres;  // el flujo de este marco lo libera cierra_marco
     uint8_t tiene_default_cs;  // /Resources/ColorSpace define /DefaultGray|RGB|CMYK
+    uint8_t prev_bt_necesita_ko;
     uint8_t memo_activo;
     uint32_t memo_slot;
 } Marco;
@@ -963,6 +973,7 @@ typedef struct {
 // Espacio de color ya construido, por objeto PDF. Se libera al terminar.
 typedef struct {
     const PdfObj *objeto;
+    const PdfObj *def[3];
     ColorEspacio *cs;
 } ColorGuardado;
 
@@ -1042,8 +1053,10 @@ typedef struct {
     // Contornos de recorte de texto (Tr 4-7) acumulados dentro de BT..ET:
     // se aplican juntos como una sola ruta en ET (ISO 32000-1 §9.3.6).
     int en_texto;
+    int bt_necesita_ko;
     int bt_grupo_ko;
     int bt_grupo_ko_estado;
+    int en_default_cs;
     RutaContenido clip_texto;
     Segmento *clip_texto_buf;
     size_t clip_texto_cap;
@@ -1320,14 +1333,31 @@ static void espacio_base_patron(Espacio *e, const Espacio *base) {
     e->hival = base->hival;
 }
 
+static void default_cs_activos(Interprete *it, const PdfObj *out[3]) {
+    out[0] = out[1] = out[2] = NULL;
+    if (!it || it->n_marcos <= 0 || !it->marcos[it->n_marcos - 1].tiene_default_cs)
+        return;
+    out[0] = recurso(it, "ColorSpace", "DefaultGray");
+    out[1] = recurso(it, "ColorSpace", "DefaultRGB");
+    out[2] = recurso(it, "ColorSpace", "DefaultCMYK");
+}
+
 // Devuelve el ColorEspacio del objeto `obj`, construyéndolo una sola vez. Vive
 // en la caché del intérprete y se libera en termina(): q/Q puede restaurar
 // estados que lo referencian, así que nunca se suelta al cerrar un ámbito.
 static ColorEspacio *color_cache(Interprete *it, const PdfObj *obj) {
     if (!it->doc || !obj) return NULL;
-    for (int i = 0; i < it->n_colores; i++)
-        if (it->colores[i].objeto == obj) return it->colores[i].cs;
-    ColorEspacio *cs = color_espacio(it->doc, obj);
+    const PdfObj *def[3];
+    default_cs_activos(it, def);
+    for (int i = 0; i < it->n_colores; i++) {
+        if (it->colores[i].objeto == obj &&
+            it->colores[i].def[0] == def[0] &&
+            it->colores[i].def[1] == def[1] &&
+            it->colores[i].def[2] == def[2])
+            return it->colores[i].cs;
+    }
+    ColorPorDefecto cdef = {def[0], def[1], def[2]};
+    ColorEspacio *cs = color_espacio_con_defecto(it->doc, obj, &cdef);
     if (!cs) return NULL;
     if (it->n_colores == it->cap_colores) {
         int ncap = it->cap_colores ? it->cap_colores * 2 : 8;
@@ -1343,10 +1373,15 @@ static ColorEspacio *color_cache(Interprete *it, const PdfObj *obj) {
         it->cap_colores = ncap;
     }
     it->colores[it->n_colores].objeto = obj;
+    it->colores[it->n_colores].def[0] = def[0];
+    it->colores[it->n_colores].def[1] = def[1];
+    it->colores[it->n_colores].def[2] = def[2];
     it->colores[it->n_colores].cs = cs;
     it->n_colores++;
     return cs;
 }
+
+static int resuelve_default_cs(Interprete *it, const char *nombre, Espacio *e, int prof);
 
 static void analiza_espacio_obj(Interprete *it, const PdfObj *cs, Espacio *e, int prof) {
     memset(e, 0, sizeof *e);
@@ -1355,7 +1390,8 @@ static void analiza_espacio_obj(Interprete *it, const PdfObj *cs, Espacio *e, in
     if (!cs || prof > 8) return;
     cs = resuelve(it, cs);
     if (pdf_tipo(cs) == PDF_NOMBRE) {
-        analiza_nombre(pdf_nombre(cs), e);
+        const char *nom = pdf_nombre(cs);
+        if (!resuelve_default_cs(it, nom, e, prof)) analiza_nombre(nom, e);
         return;
     }
     if (pdf_tipo(cs) != PDF_ARRAY) return;
@@ -1430,6 +1466,10 @@ static void analiza_espacio_obj(Interprete *it, const PdfObj *cs, Espacio *e, in
                 }
             }
         }
+        if (it->n_marcos > 0 && it->marcos[it->n_marcos - 1].tiene_default_cs) {
+            ColorEspacio *cc = color_cache(it, cs);
+            if (cc) e->cs = cc;
+        }
         return;
     }
     if (!strcmp(f, "Separation") || !strcmp(f, "DeviceN")) {
@@ -1491,7 +1531,8 @@ static void analiza_espacio_obj(Interprete *it, const PdfObj *cs, Espacio *e, in
 }
 
 static int resuelve_default_cs(Interprete *it, const char *nombre, Espacio *e, int prof) {
-    if (prof != 0 || it->n_marcos <= 0 || !it->marcos[it->n_marcos - 1].tiene_default_cs)
+    if (it->en_default_cs || it->n_marcos <= 0 ||
+        !it->marcos[it->n_marcos - 1].tiene_default_cs)
         return 0;
     const char *def_nom = NULL;
     int nc_esp = 0;
@@ -1510,7 +1551,10 @@ static int resuelve_default_cs(Interprete *it, const char *nombre, Espacio *e, i
     const PdfObj *def_cs = recurso(it, "ColorSpace", def_nom);
     if (!def_cs) return 0;
     Espacio tmp;
+    int prev = it->en_default_cs;
+    it->en_default_cs = 1;
     analiza_espacio_obj(it, def_cs, &tmp, prof + 1);
+    it->en_default_cs = prev;
     if (tmp.patron || tmp.componentes != nc_esp) return 0;
     *e = tmp;
     return 1;
@@ -1909,13 +1953,63 @@ static void camino_rect(Interprete *it, double x, double y, double w, double h) 
 // Se define tras abre_grupo_objeto(); pinta(), mostrar(), imagen() y sombreado() lo usan.
 static int abre_grupo_objeto(Interprete *it, double alfa);
 
+static inline const double *estado_guion_ptr(const Estado *e) {
+    if (e->n_guion <= 0) return NULL;
+    return e->n_guion > 64 ? (e->guion_largo ? e->guion_largo->v : NULL) : e->guion;
+}
+
+static void guion_largo_ref(GuionLargo *g) {
+    if (g) g->refs++;
+}
+
+static void guion_largo_unref(GuionLargo *g) {
+    if (!g) return;
+    if (--g->refs <= 0) free(g);
+}
+
+static void estado_fijar_guion(Estado *e, const double *vals, int k) {
+    if (k < 0) k = 0;
+    if (k > 16384) k = 16384;
+    guion_largo_unref(e->guion_largo);
+    e->guion_largo = NULL;
+    e->n_guion = 0;
+    if (k == 0 || !vals) return;
+    if (k <= 64) {
+        for (int i = 0; i < k; i++) e->guion[i] = vals[i];
+        e->n_guion = k;
+        return;
+    }
+    GuionLargo *g =
+        (GuionLargo *)malloc(sizeof(GuionLargo) + (size_t)k * sizeof(double));
+    if (!g) {
+        for (int i = 0; i < 64; i++) e->guion[i] = vals[i];
+        e->n_guion = 64;
+        return;
+    }
+    g->refs = 1;
+    g->n = k;
+    memcpy(g->v, vals, (size_t)k * sizeof(double));
+    e->guion_largo = g;
+    e->n_guion = k;
+}
+
+static void estado_restaurar_hasta(Interprete *it, int n_estado_base) {
+    if (it->n_estado <= n_estado_base) return;
+    guion_largo_unref(it->estado.guion_largo);
+    for (int i = n_estado_base + 1; i < it->n_estado; i++) {
+        guion_largo_unref(it->pila_estado[i].guion_largo);
+        it->pila_estado[i].guion_largo = NULL;
+    }
+    it->estado = it->pila_estado[n_estado_base];
+    it->pila_estado[n_estado_base].guion_largo = NULL;
+    it->n_estado = n_estado_base;
+}
+
 static PatronRelleno patron_trazo_actual(Interprete *it) {
     const Estado *e = &it->estado;
     PatronRelleno pr;
     pr.objeto = e->patron_t;
-    Matriz ctm_pat = it->n_marcos > 0 ? it->marcos[it->n_marcos - 1].ctm_patron
-                                      : matriz_identidad();
-    pr.matriz = matriz_mul(matriz_de(dget(it, e->patron_t, "Matrix")), ctm_pat);
+    pr.matriz = matriz_mul(matriz_de(dget(it, e->patron_t, "Matrix")), e->patron_t_ctm);
     pr.color_base = e->color_base_t;
     pr.sin_color = e->sin_color_t;
     return pr;
@@ -1925,9 +2019,7 @@ static PatronRelleno patron_relleno_actual(Interprete *it) {
     const Estado *e = &it->estado;
     PatronRelleno pr;
     pr.objeto = e->patron_r;
-    Matriz ctm_pat = it->n_marcos > 0 ? it->marcos[it->n_marcos - 1].ctm_patron
-                                      : matriz_identidad();
-    pr.matriz = matriz_mul(matriz_de(dget(it, e->patron_r, "Matrix")), ctm_pat);
+    pr.matriz = matriz_mul(matriz_de(dget(it, e->patron_r, "Matrix")), e->patron_r_ctm);
     pr.color_base = e->color_base_r;
     pr.sin_color = e->sin_color_r;
     return pr;
@@ -1988,9 +2080,10 @@ static void pinta(Interprete *it, int rellena, int traza, int cierra, int regla)
                                &clip);
         if (pinta_t && e->hay_patron_t && e->patron_t && it->disp->trazar_patron) {
             PatronRelleno pr = patron_trazo_actual(it);
+            const double *gp_p = estado_guion_ptr(e);
             it->disp->trazar_patron(it->ctx, &it->camino, &pr, e->opacidad_t,
                                     e->grosor, e->extremo, e->union_, e->inglete,
-                                    e->n_guion ? e->guion : NULL, e->n_guion,
+                                    gp_p, gp_p ? e->n_guion : 0,
                                     e->fase, e->ctm, &clip);
         } else if (pinta_t && it->disp->trazar) {
             double n1 = hypot(e->ctm.a, e->ctm.b);
@@ -1999,23 +2092,34 @@ static void pinta(Interprete *it, int rellena, int traza, int cierra, int regla)
                           (fabs(e->ctm.a * e->ctm.c + e->ctm.b * e->ctm.d) > 1e-4 * n1 * n2 ||
                            fabs(n1 - n2) > 1e-4 * fmax(n1, n2));
             if (deforme && it->disp->trazar_ctm) {
+                const double *gp_c = estado_guion_ptr(e);
                 it->disp->trazar_ctm(it->ctx, &it->camino, e->trazo, e->opacidad_t,
                                      e->grosor, e->extremo, e->union_, e->inglete,
-                                     e->n_guion ? e->guion : NULL, e->n_guion,
+                                     gp_c, gp_c ? e->n_guion : 0,
                                      e->fase, e->ctm, &clip);
             } else {
                 double sc = escala_ctm_trazo(e->ctm);
                 double g_esc[64];
-                const double *gp = e->n_guion ? e->guion : NULL;
+                double *g_heap = NULL;
+                const double *gp = estado_guion_ptr(e);
+                int ng = gp ? e->n_guion : 0;
                 double fase = e->fase;
                 if (gp && sc != 1.0) {
-                    for (int gi = 0; gi < e->n_guion; gi++) g_esc[gi] = e->guion[gi] * sc;
-                    gp = g_esc;
-                    fase *= sc;
+                    double *dst = g_esc;
+                    if (ng > 64) {
+                        g_heap = (double *)malloc((size_t)ng * sizeof(double));
+                        dst = g_heap;
+                    }
+                    if (dst) {
+                        for (int gi = 0; gi < ng; gi++) dst[gi] = gp[gi] * sc;
+                        gp = dst;
+                        fase *= sc;
+                    }
                 }
                 it->disp->trazar(it->ctx, &it->camino, e->trazo, e->opacidad_t,
                                  e->grosor * sc, e->extremo, e->union_, e->inglete,
-                                 gp, e->n_guion, fase, &clip);
+                                 gp, ng, fase, &clip);
+                free(g_heap);
             }
         }
     }
@@ -2622,9 +2726,100 @@ static void cierra_bt_ko(Interprete *it) {
     }
 }
 
+static int es_delimitador_pdf(unsigned char c) {
+    return c == '(' || c == ')' || c == '<' || c == '>' || c == '[' || c == ']' ||
+           c == '{' || c == '}' || c == '/' || c == '%';
+}
+
+static int flujo_tiene_op(const uint8_t *datos, size_t n, size_t pos,
+                          size_t max_bytes, const char *op_buscar,
+                          const char *op_fin) {
+    if (!datos || pos >= n) return 0;
+    size_t rem = n - pos;
+    size_t fin = pos + (max_bytes < rem ? max_bytes : rem);
+    size_t len_b = op_buscar ? strlen(op_buscar) : 0;
+    size_t len_f = op_fin ? strlen(op_fin) : 0;
+    size_t i = pos;
+    while (i < fin) {
+        unsigned char c = datos[i];
+        if (es_espacio(c)) {
+            i++;
+            continue;
+        }
+        if (c == '%') {
+            while (i < fin && datos[i] != '\n' && datos[i] != '\r') i++;
+            continue;
+        }
+        if (c == '(') {
+            int paren = 1;
+            i++;
+            while (i < fin && paren > 0) {
+                if (datos[i] == '\\') {
+                    i += (i + 1 < fin) ? 2 : 1;
+                    continue;
+                }
+                if (datos[i] == '(') paren++;
+                else if (datos[i] == ')') paren--;
+                i++;
+            }
+            continue;
+        }
+        if (c == '<') {
+            if (i + 1 < fin && datos[i + 1] == '<') {
+                i += 2;
+                continue;
+            }
+            i++;
+            while (i < fin && datos[i] != '>') i++;
+            if (i < fin) i++;
+            continue;
+        }
+        if (c == '>') {
+            i += (i + 1 < fin && datos[i + 1] == '>') ? 2 : 1;
+            continue;
+        }
+        if (c == '/') {
+            i++;
+            while (i < fin && !es_espacio(datos[i]) && !es_delimitador_pdf(datos[i])) i++;
+            continue;
+        }
+        if (es_delimitador_pdf(c)) {
+            i++;
+            continue;
+        }
+        size_t ini_w = i;
+        while (i < fin && !es_espacio(datos[i]) && !es_delimitador_pdf(datos[i])) i++;
+        size_t len_w = i - ini_w;
+        if (len_b > 0 && len_w == len_b && memcmp(datos + ini_w, op_buscar, len_b) == 0)
+            return 1;
+        if (len_f > 0 && len_w == len_f && memcmp(datos + ini_w, op_fin, len_f) == 0)
+            return 0;
+    }
+    return 0;
+}
+
+static void texto_inicio(Interprete *it) {
+    Estado *e = &it->estado;
+    it->en_texto = 1;
+    it->clip_texto.n = 0;
+    it->clip_texto.caja = rect_vacio();
+    it->bt_necesita_ko = 0;
+    if (e->tk != 0 && it->disp->grupo_inicio && it->disp->grupo_fin) {
+        if (e->opacidad_r < 1.0 - 1e-6 || e->opacidad_t < 1.0 - 1e-6 ||
+            (e->fusion && strcmp(e->fusion, "Normal") != 0)) {
+            it->bt_necesita_ko = 1;
+        } else if (it->n_marcos > 0) {
+            const Lexico *lx = &it->marcos[it->n_marcos - 1].lex;
+            it->bt_necesita_ko = flujo_tiene_op(lx->datos, lx->n, lx->pos, 65536, "gs", "ET");
+        }
+    }
+    e->tm = e->tlm = matriz_identidad();
+}
+
 static void texto_fin(Interprete *it) {
     cierra_bt_ko(it);
     it->en_texto = 0;
+    it->bt_necesita_ko = 0;
     if (it->clip_texto.n > 0) {
         clip_apunta(it, &it->clip_texto, REGLA_NO_CERO);
         if (it->disp->recortar)
@@ -2662,8 +2857,15 @@ static void mostrar(Interprete *it, const unsigned char *s, size_t n) {
     Estado *e = &it->estado;
     if (n == 0) return;
     if (fuente_type3(it, e->fuente_obj)) {
-        // ISO 32000-1 §9.3.6: los modos de renderizado (incluido 3 Tr) no
-        // afectan a las fuentes Type 3.
+        // ISO 32000-1 §9.3.6: 3 Tr oculta los glifos de Type 3 pero mantiene el avance de e->tm.
+        if (e->modo_render == 3) {
+            static const Dispositivo disp_nulo = {0};
+            const Dispositivo *disp_orig = it->disp;
+            it->disp = &disp_nulo;
+            mostrar_type3(it, s, n);
+            it->disp = disp_orig;
+            return;
+        }
         int grupo = abre_grupo_objeto(it, e->opacidad_r);
         if (grupo) {
             const PdfObj *sm = e->smask;
@@ -2696,9 +2898,11 @@ static void mostrar(Interprete *it, const unsigned char *s, size_t n) {
     int mr = e->modo_render;
     int rellena_t = (mr == 0 || mr == 2 || mr == 4 || mr == 6);
     int traza_t = (mr == 1 || mr == 2 || mr == 5 || mr == 6);
-    int usa_patron = e->hay_patron_r && rellena_t;
+    int usa_patron_r = e->hay_patron_r && e->patron_r && rellena_t;
+    int usa_patron_t = e->hay_patron_t && e->patron_t && traza_t &&
+                       it->disp->trazar_patron != NULL;
     int oculto = it->oc_oculto > 0;
-    int necesita_contorno = !oculto && (usa_patron || mr >= 4);
+    int necesita_contorno = !oculto && (usa_patron_r || usa_patron_t || mr >= 4);
     MarcaArena marca_t;
     memset(&marca_t, 0, sizeof marca_t);
     int marca_valida = 0;
@@ -2718,8 +2922,21 @@ static void mostrar(Interprete *it, const unsigned char *s, size_t n) {
             hay_ruta = ruta_local.n > 0;
         }
     }
-    int dibuja_texto = !oculto && it->disp->texto && (!usa_patron || traza_t);
-    int dibuja_patron = !oculto && usa_patron && hay_ruta && it->disp->rellenar_patron;
+    int dibuja_patron_r = !oculto && usa_patron_r && hay_ruta && it->disp->rellenar_patron;
+    int dibuja_patron_t = !oculto && usa_patron_t && hay_ruta && it->disp->trazar_patron;
+    int dibuja_texto = 0;
+    int mr_texto = mr;
+    if (usa_patron_r && usa_patron_t) {
+        dibuja_texto = 0;
+    } else if (usa_patron_r) {
+        dibuja_texto = !oculto && it->disp->texto && traza_t;
+        mr_texto = 1;
+    } else if (usa_patron_t) {
+        dibuja_texto = !oculto && it->disp->texto && rellena_t;
+        mr_texto = 0;
+    } else {
+        dibuja_texto = !oculto && it->disp->texto;
+    }
     int glifo_unico_n = (n == 1 && !compuesta);
     if (!glifo_unico_n && compuesta && n <= 2) {
         const PdfObj *enc_u = dget(it, e->fuente_obj, "Encoding");
@@ -2739,11 +2956,12 @@ static void mostrar(Interprete *it, const unsigned char *s, size_t n) {
                 glifo_unico_n = 1;
         }
     }
-    int es_glifo_unico = (dibuja_texto && !dibuja_patron && mr == 0 && !e->smask &&
+    int es_glifo_unico = (dibuja_texto && !dibuja_patron_r && !dibuja_patron_t &&
+                          mr == 0 && !e->smask &&
                           (!e->fusion || strcmp(e->fusion, "Normal") == 0) &&
                           glifo_unico_n);
     if (dibuja_texto && it->en_texto && !it->bt_grupo_ko && e->tk != 0 &&
-        (e->opacidad_r < 1.0 - 1e-6 || e->opacidad_t < 1.0 - 1e-6 ||
+        (it->bt_necesita_ko || e->opacidad_r < 1.0 - 1e-6 || e->opacidad_t < 1.0 - 1e-6 ||
          (e->fusion && strcmp(e->fusion, "Normal") != 0)) &&
         it->disp->grupo_inicio && it->disp->grupo_fin) {
         Grupo gko;
@@ -2757,13 +2975,21 @@ static void mostrar(Interprete *it, const unsigned char *s, size_t n) {
         it->bt_grupo_ko = 1;
         it->bt_grupo_ko_estado = it->n_estado;
     }
-    int grupo = (dibuja_texto || dibuja_patron) && !es_glifo_unico
+    int grupo = (dibuja_texto || dibuja_patron_r || dibuja_patron_t) && !es_glifo_unico
                     ? abre_grupo_objeto(it, e->opacidad_r)
                     : 0;
-    if (dibuja_patron) {
+    if (dibuja_patron_r) {
         PatronRelleno pr = patron_relleno_actual(it);
         Clip clip = clip_actual(it);
         it->disp->rellenar_patron(it->ctx, &ruta_local, REGLA_NO_CERO, &pr, &clip);
+    }
+    if (dibuja_patron_t) {
+        PatronRelleno pr_t = patron_trazo_actual(it);
+        Clip clip = clip_actual(it);
+        const double *gp_pt = estado_guion_ptr(e);
+        it->disp->trazar_patron(it->ctx, &ruta_local, &pr_t, e->opacidad_t,
+                                e->grosor, e->extremo, e->union_, e->inglete,
+                                gp_pt, gp_pt ? e->n_guion : 0, e->fase, e->ctm, &clip);
     }
     int colapsado_cero = 0;
     if (dibuja_texto) {
@@ -2799,20 +3025,26 @@ static void mostrar(Interprete *it, const unsigned char *s, size_t n) {
         t.n = n_dib;
         t.color = e->relleno;
         if (es_glifo_unico) t.color.a = (float)acota01(e->opacidad_r);
-        t.modo_render = usa_patron ? 1 : mr;
+        t.modo_render = mr_texto;
         t.color_trazo = e->trazo;
         double sc_ctm = escala_ctm_trazo(e->ctm);
         double g_esc_t[64];
-        const double *gp_t = NULL;
+        double *g_heap_t = NULL;
+        const double *gp_t = estado_guion_ptr(e);
+        int ng = gp_t ? e->n_guion : 0;
         double fase_t = e->fase;
-        if (e->n_guion > 0) {
-            int ng = e->n_guion < 64 ? e->n_guion : 64;
+        if (gp_t) {
             if (sc_ctm != 1.0) {
-                for (int gi = 0; gi < ng; gi++) g_esc_t[gi] = e->guion[gi] * sc_ctm;
-                gp_t = g_esc_t;
-                fase_t *= sc_ctm;
-            } else {
-                gp_t = e->guion;
+                double *dst = g_esc_t;
+                if (ng > 64) {
+                    g_heap_t = (double *)malloc((size_t)ng * sizeof(double));
+                    dst = g_heap_t;
+                }
+                if (dst) {
+                    for (int gi = 0; gi < ng; gi++) dst[gi] = gp_t[gi] * sc_ctm;
+                    gp_t = dst;
+                    fase_t *= sc_ctm;
+                }
             }
             t.n_guion_trazo = ng;
         }
@@ -2827,6 +3059,7 @@ static void mostrar(Interprete *it, const unsigned char *s, size_t n) {
         t.fase_trazo = fase_t;
         Clip clip = clip_actual(it);
         it->disp->texto(it->ctx, &t, &clip);
+        free(g_heap_t);
     }
     if (grupo) it->disp->grupo_fin(it->ctx);
     // Tr 4-7: el texto también recorta. Dentro de BT..ET se acumulan todos los
@@ -2958,6 +3191,7 @@ static int empuja_estado(Interprete *it) {
         it->pila_estado = ne;
         it->cap_estado = ncap;
     }
+    guion_largo_ref(it->estado.guion_largo);
     it->pila_estado[it->n_estado++] = it->estado;
     return 1;
 }
@@ -3017,12 +3251,19 @@ static void aplica_extgstate(Interprete *it, const PdfObj *eg) {
         const PdfObj *arr = pdf_array_get(o, 0);
         const PdfObj *fase = pdf_array_get(o, 1);
         int k = arr && pdf_tipo(arr) == PDF_ARRAY ? pdf_array_len(arr) : 0;
-        if (k > 64) k = 64;
+        if (k > 16384) k = 16384;
+        double g_tmp[64];
+        double *g_buf = k > 64 ? (double *)malloc((size_t)k * sizeof(double)) : g_tmp;
+        if (!g_buf) {
+            g_buf = g_tmp;
+            k = 64;
+        }
         for (int i = 0; i < k; i++) {
             const PdfObj *x = pdf_array_get(arr, i);
-            e->guion[i] = x && pdf_tipo(x) == PDF_NUM ? pdf_num(x, 0) : 0;
+            g_buf[i] = x && pdf_tipo(x) == PDF_NUM ? pdf_num(x, 0) : 0;
         }
-        e->n_guion = k;
+        estado_fijar_guion(e, g_buf, k);
+        if (g_buf != g_tmp) free(g_buf);
         e->fase = fase && pdf_tipo(fase) == PDF_NUM ? pdf_num(fase, 0) : 0;
     }
     o = dget(it, eg, "SMask");
@@ -3184,11 +3425,15 @@ static void op_color(Interprete *it, int trazo) {
             e->sin_color_t = nb > 0;
             e->color_base_t = cbase;
             e->hay_patron_t = 1;
+            e->patron_t_ctm = it->n_marcos > 0 ? it->marcos[it->n_marcos - 1].ctm_patron
+                                               : matriz_identidad();
         } else {
             e->patron_r = po;
             e->sin_color_r = nb > 0;
             e->color_base_r = cbase;
             e->hay_patron_r = 1;
+            e->patron_r_ctm = it->n_marcos > 0 ? it->marcos[it->n_marcos - 1].ctm_patron
+                                               : matriz_identidad();
         }
         it->n_pila -= nb + 1;
         return;
@@ -3453,6 +3698,8 @@ static int empuja_marco(Interprete *it, const uint8_t *datos, size_t n,
     m->n_pila_base = n_pila_base;
     m->profundo = profundo;
     m->datos_libres = datos_libres;
+    m->prev_bt_necesita_ko = it->bt_necesita_ko ? 1 : 0;
+    it->bt_necesita_ko = 0;
     if (recursos) {
         const PdfObj *csd = dget(it, recursos, "ColorSpace");
         if (csd && (dict_get(csd, "DefaultGray") || dict_get(csd, "DefaultRGB") ||
@@ -3470,18 +3717,17 @@ static void cierra_marco(Interprete *it) {
     int pila = m->n_pila_base;
     uint8_t memo_activo = m->memo_activo;
     uint32_t memo_slot = m->memo_slot;
+    uint8_t prev_bt_ko = m->prev_bt_necesita_ko;
     if (m->datos_libres) free((void *)m->lex.datos);
     it->n_marcos--;
+    it->bt_necesita_ko = prev_bt_ko;
     if (memo_activo && it->form_memo && memo_slot < it->form_memo_cap) {
         FormMemo *fm = &it->form_memo[memo_slot];
         if (it->error == A_OK && !it->cerrando) fm->completo = 1;
     }
     if (cierra_q) {
         if (it->bt_grupo_ko && it->bt_grupo_ko_estado >= base) cierra_bt_ko(it);
-        if (it->n_estado > base) {
-            it->estado = it->pila_estado[base];
-            it->n_estado = base;
-        }
+        estado_restaurar_hasta(it, base);
         if (it->n_pila > pila) it->n_pila = pila;
         // Restaura el clip que había al entrar (lo mismo que hace Q).
         it->n_recortes = it->estado.n_recortes;
@@ -3684,10 +3930,7 @@ static int form_autocontenido(const uint8_t *datos, size_t n) {
 static void form_saltado(Interprete *it, const uint8_t *datos, int datos_libres,
                          int n_estado_base, int n_pila_base) {
     if (datos_libres) free((void *)datos);
-    if (it->n_estado > n_estado_base) {
-        it->estado = it->pila_estado[n_estado_base];
-        it->n_estado = n_estado_base;
-    }
+    estado_restaurar_hasta(it, n_estado_base);
     if (it->n_pila > n_pila_base) it->n_pila = n_pila_base;
     it->n_recortes = it->estado.n_recortes;
     it->clip_base = it->estado.clip_base;
@@ -3695,6 +3938,53 @@ static void form_saltado(Interprete *it, const uint8_t *datos, int datos_libres,
     it->caja_clip = it->estado.caja_clip;
     arena_rebobina(&it->arena_clip, it->estado.marca_clip);
     if (it->disp->grupo_fin) it->disp->grupo_fin(it->ctx);
+}
+
+static int form_sin_gs_rec(Interprete *it, const PdfObj *xo, int depth,
+                           const PdfObj **visitados, int *n_visitados) {
+    if (!xo || depth > 24) return 0;
+    xo = resuelve(it, xo);
+    if (!xo || pdf_tipo(xo) != PDF_STREAM) return 0;
+    for (int i = 0; i < *n_visitados; i++)
+        if (visitados[i] == xo) return 1;
+    if (*n_visitados >= 128) return 0;
+    visitados[(*n_visitados)++] = xo;
+    const PdfObj *rec = dget(it, xo, "Resources");
+    if (rec && dget(it, rec, "ExtGState")) return 0;
+    const uint8_t *datos = NULL;
+    size_t n = 0;
+    int libre = 0;
+    if (!cache_busca(&it->cache, xo, &datos, &n)) {
+        uint8_t *d = pdf_stream(xo, &n);
+        if (!d) return 0;
+        datos = d;
+        libre = !cache_guarda(&it->cache, xo, d, n);
+    }
+    int tiene_gs = flujo_tiene_op(datos, n, 0, n, "gs", NULL);
+    if (libre) free((void *)datos);
+    if (tiene_gs) return 0;
+    if (rec) {
+        const PdfObj *xod = dget(it, rec, "XObject");
+        if (xod && pdf_tipo(xod) == PDF_DICT) {
+            const char *k = NULL;
+            const PdfObj *v = NULL;
+            for (int i = 0; pdf_dict_en(xod, i, &k, &v); i++) {
+                const PdfObj *sub_xo = resuelve(it, v);
+                const char *sub_t = nombre_de(dget(it, sub_xo, "Subtype"));
+                if (sub_t && strcmp(sub_t, "Form") == 0) {
+                    if (!form_sin_gs_rec(it, sub_xo, depth + 1, visitados, n_visitados))
+                        return 0;
+                }
+            }
+        }
+    }
+    return 1;
+}
+
+static int form_sin_gs_recursivo(Interprete *it, const PdfObj *xo, int depth) {
+    const PdfObj *visitados[128];
+    int n_visitados = 0;
+    return form_sin_gs_rec(it, xo, depth, visitados, &n_visitados);
 }
 
 static int recorte_rect_contiene(const RutaContenido *cr, Rect caja) {
@@ -3818,7 +4108,20 @@ static void hacer_xobject(Interprete *it, const char *nombre) {
     const char *sub = nombre_de(dget(it, xo, "Subtype"));
     if (sub && !strcmp(sub, "Image")) {
         if (it->disp->imagen) {
+            const PdfObj *im_smask = dget(it, xo, "SMask");
+            int tiene_im_smask = im_smask && (pdf_tipo(im_smask) == PDF_STREAM ||
+                                              pdf_tipo(im_smask) == PDF_DICT);
+            const PdfObj *sm_orig = it->estado.smask;
+            int sml_orig = it->estado.smask_lum;
+            if (tiene_im_smask) {
+                it->estado.smask = NULL;
+                it->estado.smask_lum = 0;
+            }
             int grupo = abre_grupo_objeto(it, 1.0);
+            if (tiene_im_smask) {
+                it->estado.smask = sm_orig;
+                it->estado.smask_lum = sml_orig;
+            }
             ImagenPintada im;
             memset(&im, 0, sizeof im);
             im.objeto = xo;
@@ -3830,6 +4133,7 @@ static void hacer_xobject(Interprete *it, const char *nombre) {
                 im.hay_patron = 1;
                 im.patron = patron_relleno_actual(it);
             }
+            default_cs_activos(it, im.default_cs);
             Clip clip = clip_actual(it);
             it->disp->imagen(it->ctx, &im, &clip);
             if (grupo) it->disp->grupo_fin(it->ctx);
@@ -3917,8 +4221,7 @@ static void hacer_xobject(Interprete *it, const char *nombre) {
         Rect inter = rect_interseca(it->caja_clip, caja_pag);
         if (rect_vacio_p(inter) || inter.x1 <= inter.x0 || inter.y1 <= inter.y0) {
             if (datos_libres) free((void *)datos);
-            it->estado = it->pila_estado[n_estado_base];
-            it->n_estado = n_estado_base;
+            estado_restaurar_hasta(it, n_estado_base);
             it->n_pila = n_pila_base;
             it->n_recortes = it->estado.n_recortes;
             it->clip_base = it->estado.clip_base;
@@ -4078,42 +4381,63 @@ static void hacer_xobject(Interprete *it, const char *nombre) {
                 return;
             }
         }
-    } else if (!g && hay_caja && !form_recortado && !it->estado.smask && grande &&
-               it->n_marcos == 1 && it->estado.opacidad_r >= 0.999 &&
+    } else if (!g && hay_caja && !form_recortado && !it->estado.smask &&
+               it->estado.opacidad_r >= 0.999 &&
                it->estado.opacidad_t >= 0.999 &&
                (!it->estado.fusion || strcmp(it->estado.fusion, "Normal") == 0) &&
-               it->disp->grupo_inicio && it->disp->grupo_fin &&
-               (!rec_propio || !dget(it, rec_propio, "ExtGState"))) {
-        // Form puro (sin /Group) con estado neutro: solo se ofrece a la caché
-        // si su contenido es autocontenido (nunca si hereda fuente/color/BM/etc.).
-        if (!datos) {
-            uint8_t *d = pdf_stream(xo, &n);
-            if (d) {
-                datos = d;
+               it->disp->grupo_inicio && it->disp->grupo_fin) {
+        int ofrecer_cache = 0;
+        if (grande && it->n_marcos == 1 &&
+            (!rec_propio || !dget(it, rec_propio, "ExtGState"))) {
+            // Form puro (sin /Group) con estado neutro: solo se ofrece a la caché
+            // si su contenido es autocontenido (nunca si hereda fuente/color/BM/etc.).
+            if (!datos) {
+                uint8_t *d = pdf_stream(xo, &n);
+                if (d) {
+                    datos = d;
+                    autocontenido = (int8_t)form_autocontenido(datos, n);
+                    datos_libres = !cache_guarda_ext(&it->cache, xo, d, n, autocontenido);
+                }
+            } else if (autocontenido < 0) {
                 autocontenido = (int8_t)form_autocontenido(datos, n);
-                datos_libres = !cache_guarda_ext(&it->cache, xo, d, n, autocontenido);
+                cache_fija_autocontenido(&it->cache, xo, autocontenido);
             }
-        } else if (autocontenido < 0) {
-            autocontenido = (int8_t)form_autocontenido(datos, n);
-            cache_fija_autocontenido(&it->cache, xo, autocontenido);
+            if (datos && n >= 256 && autocontenido == 1) ofrecer_cache = 1;
+        } else if (prof >= 2 && !it->estado.hay_patron_r && !it->estado.hay_patron_t &&
+                   form_sin_gs_recursivo(it, xo, 0)) {
+            ofrecer_cache = 2;
         }
-        if (datos && n >= 256 && autocontenido == 1) {
+        if (ofrecer_cache) {
             Rect caja_pag = rect_transforma(e->ctm, caja);
             double esc_d = escala_disp_de(it);
-            double px_area = (caja_pag.x1 - caja_pag.x0) * (caja_pag.y1 - caja_pag.y0) *
-                             esc_d * esc_d;
-            if (px_area > 0.0 && px_area <= 4194304.0) {
+            double px_w = (caja_pag.x1 - caja_pag.x0) * esc_d;
+            double px_h = (caja_pag.y1 - caja_pag.y0) * esc_d;
+            double px_area = px_w * px_h;
+            int tam_ok = (ofrecer_cache == 1)
+                             ? (px_area > 0.0 && px_area <= 4194304.0)
+                             : (px_w >= 1.0 && px_h >= 1.0 && px_area <= 4194304.0);
+            if (tam_ok) {
                 Grupo gr;
                 memset(&gr, 0, sizeof gr);
                 gr.aislado = 1;
                 gr.objeto = xo;
-                gr.recursos_form = rec_propio;
+                gr.recursos_form = (ofrecer_cache == 2) ? rec : rec_propio;
                 gr.bbox_local = caja;
                 gr.hay_bbox_local = 1;
                 gr.ctm_local = e->ctm;
                 gr.caja = caja_pag;
                 gr.fusion = "Normal";
                 gr.alfa = 1.0;
+                if (ofrecer_cache == 2) {
+                    gr.hay_estado_heredado = 1;
+                    gr.relleno_heredado = it->estado.relleno;
+                    gr.trazo_heredado = it->estado.trazo;
+                    gr.grosor_heredado = it->estado.grosor;
+                    gr.extremo_heredado = it->estado.extremo;
+                    gr.union_heredado = it->estado.union_;
+                    gr.inglete_heredado = it->estado.inglete;
+                    gr.opacidad_t_heredada = it->estado.opacidad_t;
+                }
                 it->disp->grupo_inicio(it->ctx, &gr);
                 grupo = 1;
                 it->estado.opacidad_r = 1.0;
@@ -4147,8 +4471,7 @@ static void hacer_xobject(Interprete *it, const char *nombre) {
             form_saltado(it, NULL, 0, n_estado_base, n_pila_base);
             return;
         }
-        it->estado = it->pila_estado[n_estado_base];
-        it->n_estado = n_estado_base;
+        estado_restaurar_hasta(it, n_estado_base);
         it->n_pila = n_pila_base;
         it->n_recortes = it->estado.n_recortes;
         it->clip_base = it->estado.clip_base;
@@ -4584,6 +4907,7 @@ static int imagen_inline(Interprete *it, Lexico *l) {
             memcpy(decode, ent[i].nums, (size_t)n_decode * sizeof(double));
         }
     }
+    const PdfObj *cs_obj_res = NULL;
     int comp = 1;
     if (!con_mascara && !es_indexada) {
         if (!strcmp(cs, "RGB") || !strcmp(cs, "DeviceRGB")) comp = 3;
@@ -4592,11 +4916,12 @@ static int imagen_inline(Interprete *it, Lexico *l) {
             Espacio esp_cs;
             const PdfObj *cs_obj = recurso(it, "ColorSpace", cs);
             if (cs_obj) {
+                cs_obj_res = cs_obj;
                 analiza_espacio_obj(it, cs_obj, &esp_cs, 0);
-                if (esp_cs.componentes >= 1 && esp_cs.componentes <= 4)
+                if (esp_cs.componentes >= 1 && esp_cs.componentes <= 32)
                     comp = esp_cs.componentes;
             } else if (resuelve_default_cs(it, cs, &esp_cs, 0)) {
-                if (esp_cs.componentes >= 1 && esp_cs.componentes <= 4)
+                if (esp_cs.componentes >= 1 && esp_cs.componentes <= 32)
                     comp = esp_cs.componentes;
             }
         }
@@ -4733,6 +5058,8 @@ static int imagen_inline(Interprete *it, Lexico *l) {
             im.hay_patron = 1;
             im.patron = patron_relleno_actual(it);
         }
+        im.cs_obj = cs_obj_res;
+        default_cs_activos(it, im.default_cs);
         Clip clip = clip_actual(it);
         it->disp->imagen(it->ctx, &im, &clip);
         if (grupo) it->disp->grupo_fin(it->ctx);
@@ -4759,9 +5086,9 @@ static void op_Q(Interprete *it) {
         suelo = m->cierra_q ? m->n_estado_base + 1 : m->n_estado_base;
     }
     if (it->n_estado > suelo) {
-        it->n_estado--;
-        if (it->bt_grupo_ko && it->n_estado < it->bt_grupo_ko_estado) cierra_bt_ko(it);
-        it->estado = it->pila_estado[it->n_estado];
+        int destino = it->n_estado - 1;
+        if (it->bt_grupo_ko && destino < it->bt_grupo_ko_estado) cierra_bt_ko(it);
+        estado_restaurar_hasta(it, destino);
         it->n_recortes = it->estado.n_recortes;
         it->clip_base = it->estado.clip_base;
         it->clip_id = it->estado.clip_id;
@@ -4818,14 +5145,21 @@ static void ejecuta(Interprete *it, const Token *t) {
         if (it->n_pila >= 2) {
             const Valor *arr = valor_op(it, 2);
             e->fase = num_op(it, 1);
-            e->n_guion = 0;
             if (arr && arr->tipo == V_ARRAY) {
                 int k = arr->u.lista.n;
-                if (k > 64) k = 64;
+                if (k > 16384) k = 16384;
+                double g_tmp[64];
+                double *g_buf = k > 64 ? (double *)malloc((size_t)k * sizeof(double)) : g_tmp;
+                if (!g_buf) {
+                    g_buf = g_tmp;
+                    k = 64;
+                }
                 for (int i = 0; i < k; i++)
-                    e->guion[i] =
-                        arr->u.lista.v[i].tipo == V_NUM ? arr->u.lista.v[i].u.num : 0;
-                e->n_guion = k;
+                    g_buf[i] = arr->u.lista.v[i].tipo == V_NUM ? arr->u.lista.v[i].u.num : 0;
+                estado_fijar_guion(e, g_buf, k);
+                if (g_buf != g_tmp) free(g_buf);
+            } else {
+                estado_fijar_guion(e, NULL, 0);
             }
             it->n_pila -= 2;
         } else {
@@ -4907,10 +5241,7 @@ static void ejecuta(Interprete *it, const Token *t) {
 
     // ------------------------------------------------------------ texto
     case CLAVE2('B', 'T'):
-        it->en_texto = 1;
-        it->clip_texto.n = 0;
-        it->clip_texto.caja = rect_vacio();
-        e->tm = e->tlm = matriz_identidad();
+        texto_inicio(it);
         break;
     case CLAVE2('E', 'T'):
         texto_fin(it);
@@ -6029,10 +6360,7 @@ static void bucle_rapido(Interprete *it, int idx_marco) {
                 else hecho = 0;
             } else if (clave == CLAVE2('B', 'T')) {
                 if (nn == 0) {
-                    it->en_texto = 1;
-                    it->clip_texto.n = 0;
-                    it->clip_texto.caja = rect_vacio();
-                    e->tm = e->tlm = matriz_identidad();
+                    texto_inicio(it);
                 } else {
                     hecho = 0;
                 }
@@ -7820,9 +8148,10 @@ static void reproduce(Interprete *it, const Bloque *b) {
                 rc.cap = 2;
                 rc.caja = (Rect){p.x, p.y, p.x, p.y};
                 double sc = ctm_id ? 1.0 : escala_ctm_trazo(e->ctm);
+                const double *gp_r = estado_guion_ptr(e);
                 it->disp->trazar(it->ctx, &rc, e->trazo, e->opacidad_t,
                                  e->grosor * sc, e->extremo, e->union_, e->inglete,
-                                 e->n_guion ? e->guion : NULL, e->n_guion,
+                                 gp_r, gp_r ? e->n_guion : 0,
                                  e->fase * sc, &clip_cache);
             } else {
                 camino_mover(it, c->v[0], c->v[1]);
@@ -7877,8 +8206,7 @@ static void reproduce(Interprete *it, const Bloque *b) {
             if (nd < 0) nd = 0;
             if (nd > 4) nd = 4;
             e->fase = c->v[0];
-            for (int j = 0; j < nd; j++) e->guion[j] = c->v[1 + j];
-            e->n_guion = nd;
+            estado_fijar_guion(e, nd > 0 ? c->v + 1 : NULL, nd);
             break;
         }
         case CR_CLIP:
@@ -8122,6 +8450,8 @@ static void inicia(Interprete *it, PdfDoc *doc, const Dispositivo *disp, void *c
     it->estado.ctm = matriz_identidad();
     it->estado.tm = matriz_identidad();
     it->estado.tlm = matriz_identidad();
+    it->estado.patron_r_ctm = matriz_identidad();
+    it->estado.patron_t_ctm = matriz_identidad();
     it->estado.relleno = color_gris(0);
     it->estado.trazo = color_gris(0);
     it->estado.esp_relleno.tipo = ESP_GRIS;
@@ -8151,6 +8481,9 @@ static void termina(Interprete *it) {
     it->cerrando = 1;
     cierra_bt_ko(it);
     while (it->n_marcos > 0) cierra_marco(it);
+    estado_restaurar_hasta(it, 0);
+    guion_largo_unref(it->estado.guion_largo);
+    it->estado.guion_largo = NULL;
     free(it->clip_texto_buf);
     it->clip_texto_buf = NULL;
     it->clip_texto_cap = 0;
