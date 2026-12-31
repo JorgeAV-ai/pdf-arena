@@ -7891,7 +7891,16 @@ static void sombreado_interno(DispositivoAnacleto *d, const Sombreado *s,
         PERFIL(PERFIL_SOMBREAR, perfil_ns_desde(t0));
         return;
     }
-    sombra_pintar_paralelo(&ls, g->sombra, m_base, srect,
+    SombraDef def_ef = *g->sombra;
+    const SombraDef *sdef = g->sombra;
+    double sw_px = srect.x1 - srect.x0, sh_px = srect.y1 - srect.y0;
+    if (sdef->tipo == SOMBRA_FUNCION && !sdef->fn_lote &&
+        g->funcion && g->funcion->tipo == 4 && g->funcion->jit &&
+        sw_px * sh_px > 131072.0) {
+        def_ef.fn_lote = evalua_sombra_lote;
+        sdef = &def_ef;
+    }
+    sombra_pintar_paralelo(&ls, sdef, m_base, srect,
                            g->funcion ? evalua_sombra : NULL, &ev,
                            d->pool ? pool_nucleos(d->pool) : 1);
     PERFIL(PERFIL_SOMBREAR, perfil_ns_desde(t0));

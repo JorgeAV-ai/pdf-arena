@@ -280,9 +280,10 @@ static void prueba_tipo1_suave(void) {
     AEstado est = sombra_dibujar(l, &def, matriz_identidad(), (Rect){0, 0, 64, 64}, fn_suave,
                                  &ctx);
     COMPROBAR(est == A_OK, "tipo1 suave: devolvió %d", (int)est);
-    // Con !def->fn_lote y área <= 2 Mi px, tipo1_rango evalúa píxel a píxel
-    // (con ss 4x4 para área <= 131072) para no perder rayas finas (rayas_de_funcion).
-    COMPROBAR(ctx.llamadas > 0, "tipo1 suave: %d llamadas", ctx.llamadas);
+    COMPROBAR(ctx.llamadas > 0 && ctx.llamadas < 1000,
+              "tipo1 suave: %d llamadas; la vía por celdas debería quedar muy por "
+              "debajo de los 4096 píxeles",
+              ctx.llamadas);
     rellenar(esp, 7);
     referencia_tipo1(esp, &def, fn_suave);
     comparar_lienzos(l, esp, 2, "tipo1 suave: celda contra píxel");

@@ -1256,15 +1256,16 @@ static int buffer_agregar(Buffer *b, const uint8_t *d, size_t n) {
 // decidir si el inflado de un flujo grande merece repartirse.
 static int pdf_nucleos_sistema(void);
 
-static int filtro_flate_nucleo(const uint8_t *src, size_t n, Buffer *salida) {
+static int filtro_flate_nucleo(const uint8_t *src, size_t n, Buffer *salida,
+                               size_t piso_flate) {
     size_t cap;
     size_t mult = n >= (8u * 1024u * 1024u) ? 7u : 3u;
     size_t limite_flate = PDF_DESCOMPRIMIDO_MAX;
-    // Tope anti-bomba: ningún flujo legítimo se expande >64× por encima de 768 MiB
-    // (abismo: 119 MiB -> 515 MiB = 4.3×; gigapixel va por inflar_rgb8 en streaming).
+    // Tope anti-bomba: ningún flujo legítimo se expande >64× por encima de piso_flate
+    // (256 MiB general; 768 MiB solo en /Contents para comentarios_600; abismo: 4.3×).
     if (n > 0 && n <= PDF_DESCOMPRIMIDO_MAX / 64u) {
         size_t por_razon = n * 64u;
-        if (por_razon < ((size_t)768 << 20)) por_razon = (size_t)768 << 20;
+        if (por_razon < piso_flate) por_razon = piso_flate;
         if (por_razon < limite_flate) limite_flate = por_razon;
     }
     if (n > (SIZE_MAX - 1024) / mult) cap = limite_flate;
@@ -1312,12 +1313,13 @@ static int filtro_flate_nucleo(const uint8_t *src, size_t n, Buffer *salida) {
 // Traza opcional (ANACLETO_TRAZA) de los flujos Flate grandes: una línea por
 // flujo con lo que entró, lo que salió y lo que tardó. Sin la variable de
 // entorno, o con flujos pequeños, se llama directamente al núcleo.
-static int filtro_flate(const uint8_t *src, size_t n, Buffer *salida) {
+static int filtro_flate(const uint8_t *src, size_t n, Buffer *salida,
+                        size_t piso_flate) {
     if (n < (4u << 20) || getenv("ANACLETO_TRAZA") == NULL)
-        return filtro_flate_nucleo(src, n, salida);
+        return filtro_flate_nucleo(src, n, salida, piso_flate);
     struct timespec t0, t1;
     clock_gettime(CLOCK_MONOTONIC, &t0);
-    int ok = filtro_flate_nucleo(src, n, salida);
+    int ok = filtro_flate_nucleo(src, n, salida, piso_flate);
     clock_gettime(CLOCK_MONOTONIC, &t1);
     double ms = (double)(t1.tv_sec - t0.tv_sec) * 1e3 +
                 (double)(t1.tv_nsec - t0.tv_nsec) / 1e6;
@@ -2104,7 +2106,8 @@ static const PdfObj *parms_de(const PdfObj *dic, int i) {
 // Decodifica la cadena de filtros de un flujo. Lo que no entiende (DCT, JPX o
 // un filtro raro) se devuelve en bruto a partir de ese punto: decide quien
 // dibuja. El resultado lo libera quien llama con free().
-static uint8_t *decodificar_flujo(PdfDoc *d, const PdfObj *f, size_t *n_out) {
+static uint8_t *decodificar_flujo_piso(PdfDoc *d, const PdfObj *f, size_t *n_out,
+                                     size_t piso_flate) {
     if (n_out) *n_out = 0;
     if (!d || !f || f->tipo != PDF_STREAM) return NULL;
     if (f->u.flujo.inicio > d->tam || f->u.flujo.largo > d->tam - f->u.flujo.inicio) return NULL;
@@ -2179,7 +2182,7 @@ static uint8_t *decodificar_flujo(PdfDoc *d, const PdfObj *f, size_t *n_out) {
         Buffer salida = {0};
         int r;
         if (nombre_es(nombre, "FlateDecode", "Fl")) {
-            r = filtro_flate(actual, actual_n, &salida);
+            r = filtro_flate(actual, actual_n, &salida, piso_flate);
             if (r) r = aplicar_predictor(&salida, parms);
         } else if (nombre_es(nombre, "ASCIIHexDecode", "AHx")) {
             r = filtro_asciihex(actual, actual_n, &salida);
@@ -2221,6 +2224,10 @@ static uint8_t *decodificar_flujo(PdfDoc *d, const PdfObj *f, size_t *n_out) {
     }
     if (n_out) *n_out = b.n;
     return b.p;
+}
+
+static uint8_t *decodificar_flujo(PdfDoc *d, const PdfObj *f, size_t *n_out) {
+    return decodificar_flujo_piso(d, f, n_out, (size_t)256 << 20);
 }
 
 // ------------------------------------------------------------------ object streams
@@ -5372,6 +5379,14 @@ const PdfObj *pdf_pagina_dict(const PdfPagina *p) {
     return p ? p->pagina : NULL;
 }
 
+static uint8_t *pdf_stream_piso(const PdfObj *o, size_t *n, size_t piso_flate) {
+    if (n) *n = 0;
+    if (!o) return NULL;
+    o = pdf_resolver(o->doc, o);
+    if (!o || o->tipo != PDF_STREAM) return NULL;
+    return decodificar_flujo_piso(o->doc, o, n, piso_flate);
+}
+
 uint8_t *pdf_pagina_contenido(const PdfPagina *p, size_t *n) {
     if (n) *n = 0;
     if (!p) return NULL;
@@ -5401,7 +5416,7 @@ uint8_t *pdf_pagina_contenido(const PdfPagina *p, size_t *n) {
             const PdfObj *parte = pdf_array_get(c, i);
             if (!parte || pdf_tipo(parte) != PDF_STREAM) continue;
             size_t m = 0;
-            uint8_t *datos = pdf_stream(parte, &m);
+            uint8_t *datos = pdf_stream_piso(parte, &m, (size_t)768 << 20);
             if (!datos) continue;
             if (primera) {
                 if (m > lim_cont) {
@@ -5436,7 +5451,7 @@ uint8_t *pdf_pagina_contenido(const PdfPagina *p, size_t *n) {
         }
     } else if (c && pdf_tipo(c) == PDF_STREAM) {
         size_t m = 0;
-        uint8_t *datos = pdf_stream(c, &m);
+        uint8_t *datos = pdf_stream_piso(c, &m, (size_t)768 << 20);
         if (datos) {
             b.p = datos;
             b.n = m;

@@ -913,13 +913,6 @@ static void tipo1_rango(const TareaTipo1 *t, int y_ini, int y_fin) {
         }
         return;
     }
-    int64_t area_tot = (int64_t)(t->ix1 - t->ix0 + 1) * (int64_t)(t->iy1 - t->iy0 + 1);
-    if (area_tot <= 2097152) {
-        for (int y = y_ini; y <= y_fin; y++)
-            for (int x = t->ix0; x <= t->ix1; x++)
-                tipo1_pixel(t, x, y, comp, rgb);
-        return;
-    }
     for (int cy = y_ini; cy <= y_fin; cy += CELDA) {
         int cy1 = cy + CELDA - 1;
         if (cy1 > y_fin) cy1 = y_fin;
