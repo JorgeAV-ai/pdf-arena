@@ -4395,8 +4395,7 @@ static void tz_union(Trazador *t, Punto p, Punto d1) {
     if (dot < -1.0 + 1e-6) {
         // giro de 180°: media vuelta alrededor del vértice
         if (t->union_ == UNION_REDONDA) {
-            tz_arco(t, p, pto_suma(p, pto_escala(n0, h)), h, PI);
-            tz_arco(t, p, pto_suma(p, pto_escala(n0, -h)), h, PI);
+            tz_arco(t, p, pto_suma(p, pto_escala(n0, h)), h, -2 * PI);
         } else {
             Punto o0 = pto_suma(p, pto_escala(n0, h));
             Punto o1 = pto_suma(p, pto_escala(n0, -h));
@@ -4416,27 +4415,39 @@ static void tz_union(Trazador *t, Punto p, Punto d1) {
     Punto o1 = pto_suma(p, pto_escala(n1, lado * h));
     switch (t->union_) {
     case UNION_BISEL:
-        tz_bisel(t, p, o0, o1);
+        if (cruz > 0)
+            tz_bisel(t, p, o1, o0);
+        else
+            tz_bisel(t, p, o0, o1);
         break;
     case UNION_MITER: {
         double razon = sqrt(2.0 / (1.0 + dot));
         if (razon > t->limite) {
-            tz_bisel(t, p, o0, o1);
+            if (cruz > 0)
+                tz_bisel(t, p, o1, o0);
+            else
+                tz_bisel(t, p, o0, o1);
         } else {
             Punto m = pto(p.x + lado * h * (n0.x + n1.x) / (1.0 + dot),
                           p.y + lado * h * (n0.y + n1.y) / (1.0 + dot));
             ruta_mover(t->contorno, p.x, p.y);
-            ruta_linea(t->contorno, o0.x, o0.y);
-            ruta_linea(t->contorno, m.x, m.y);
-            ruta_linea(t->contorno, o1.x, o1.y);
+            if (cruz > 0) {
+                ruta_linea(t->contorno, o1.x, o1.y);
+                ruta_linea(t->contorno, m.x, m.y);
+                ruta_linea(t->contorno, o0.x, o0.y);
+            } else {
+                ruta_linea(t->contorno, o0.x, o0.y);
+                ruta_linea(t->contorno, m.x, m.y);
+                ruta_linea(t->contorno, o1.x, o1.y);
+            }
             ruta_cerrar(t->contorno);
         }
         break;
     }
     case UNION_REDONDA: {
         double d_clamp = dot < -1.0 ? -1.0 : (dot > 1.0 ? 1.0 : dot);
-        double barrido = cruz > 0 ? acos(d_clamp) : -acos(d_clamp);
-        tz_arco(t, p, o0, h, barrido);
+        double ang = acos(d_clamp);
+        tz_arco(t, p, cruz > 0 ? o1 : o0, h, -ang);
         break;
     }
     }
@@ -4492,7 +4503,7 @@ static void tz_punto(Trazador *t, Punto p) {
     // ISO 32000-1 §8.4.3.3: solo el extremo redondo pinta en un subcamino de
     // longitud cero; los extremos plano y cuadrado no dibujan nada.
     if (t->extremo == EXTREMO_REDONDO) {
-        tz_arco(t, p, pto(p.x + h, p.y), h, 2 * PI);
+        tz_arco(t, p, pto(p.x + h, p.y), h, -2 * PI);
     }
 }
 
@@ -4502,7 +4513,7 @@ static void tz_guion_nulo(Trazador *t, Punto p, Punto d) {
     double h = t->mitad;
     if (!(h > 0) || !isfinite(h) || !isfinite(p.x) || !isfinite(p.y)) return;
     if (t->extremo == EXTREMO_REDONDO) {
-        tz_arco(t, p, pto(p.x + h, p.y), h, 2 * PI);
+        tz_arco(t, p, pto(p.x + h, p.y), h, -2 * PI);
         return;
     }
     if (t->extremo != EXTREMO_CUADRADO) return;
@@ -5087,7 +5098,8 @@ void pintor_guion(Pintor *p, const double *patron, int n, double fase) {
     // Contrato: el patrón y la fase llegan en unidades de usuario; se copian
     // escalados (y sin escalar en la misma reserva para trazos deformados).
     double escala = escala_matriz(p->m);
-    int m = n + (n & 1);  // el patrón impar se repite
+    if ((n & 1) && n > INT_MAX / 2) return;
+    int m = (n & 1) ? n * 2 : n;  // el patrón impar se repite completo
     if ((size_t)m > SIZE_MAX / (2 * sizeof(double))) return;
     double *copia = a_malloc((size_t)m * 2 * sizeof(double));
     if (!copia) return;

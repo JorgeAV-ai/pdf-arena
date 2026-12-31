@@ -2118,6 +2118,85 @@ static void prueba_puentes_subfilas(void) {
     ruta_libre(r);
 }
 
+static void prueba_guion_impar_repetido(void) {
+    // Un patrón impar [10, 4, 20] debe repetirse como [10, 4, 20, 10, 4, 20]
+    // (periodo 68): ON [0,10), OFF [10,14), ON [14,34), OFF [34,44),
+    // ON [44,48), OFF [48,68), ON [68,78), OFF [78,80).
+    // Si por error se duplica solo el primer elemento ([10,4,20,10], periodo 44),
+    // entonces [44,54) y [58,78) quedarían encendidos.
+    static const double patron[3] = {10, 4, 20};
+    Escena e = escena_u8(96, 32);
+    pintor_grosor(e.p, 6);
+    pintor_extremo(e.p, EXTREMO_RECTO);
+    pintor_guion(e.p, patron, 3, 0);
+    ruta_mover(e.r, 0, 16);
+    ruta_linea(e.r, 80, 16);
+    pintor_trazar(e.p, e.r);
+    espera_alfa(e.l, 46, 16, 255, 0, "guion impar [10,4,20]: ON en [44,48)");
+    espera_alfa(e.l, 51, 16, 0, 0, "guion impar [10,4,20]: OFF en [48,68) (x=51)");
+    espera_alfa(e.l, 60, 16, 0, 0, "guion impar [10,4,20]: OFF en [48,68) (x=60)");
+    espera_alfa(e.l, 72, 16, 255, 0, "guion impar [10,4,20]: ON en [68,78)");
+    escena_libre(e);
+}
+
+static void prueba_devanado_trazos(void) {
+    // 1. Solape punto+guion [0, 10, 16, 10] con extremo redondo y grosor 16
+    //    (radio 8). Punto en x=10 cubre [2,18]; guion [20,36] con casquete
+    //    izquierdo cubre desde x=12. El solape [12,18] debe quedar opaco.
+    static const double patron[4] = {0, 10, 16, 10};
+    Escena d = escena_u8(48, 32);
+    pintor_grosor(d.p, 16);
+    pintor_extremo(d.p, EXTREMO_REDONDO);
+    pintor_guion(d.p, patron, 4, 0);
+    ruta_mover(d.r, 10, 16);
+    ruta_linea(d.r, 40, 16);
+    pintor_trazar(d.p, d.r);
+    espera_alfa(d.l, 10, 16, 255, 0, "devanado trazo: centro del punto");
+    espera_alfa(d.l, 15, 16, 255, 0, "devanado trazo: solape punto+guion sin agujero");
+    espera_alfa(d.l, 28, 16, 255, 0, "devanado trazo: interior del guion");
+    escena_libre(d);
+
+    // 2. Trazo cerrado de dos puntos (m l h) con extremo recto y unión redonda
+    //    de grosor 20 (radio 10): los giros de 180° en (18,24) y (46,24) deben
+    //    tener el mismo devanado negativo que el cuerpo del segmento.
+    Escena c = escena_u8(64, 48);
+    pintor_grosor(c.p, 20);
+    pintor_extremo(c.p, EXTREMO_RECTO);
+    pintor_union(c.p, UNION_REDONDA);
+    ruta_mover(c.r, 18, 24);
+    ruta_linea(c.r, 46, 24);
+    ruta_cerrar(c.r);
+    pintor_trazar(c.p, c.r);
+    espera_alfa(c.l, 13, 24, 255, 0, "devanado trazo: casquete redondo 180 izq");
+    espera_alfa(c.l, 51, 24, 255, 0, "devanado trazo: casquete redondo 180 der");
+    espera_alfa(c.l, 32, 24, 255, 0, "devanado trazo: cuerpo central m l h");
+    escena_libre(c);
+
+    // 3. Giro a la izquierda (cruz > 0): (10,30)->(40,30)->(40,54) con grosor 16
+    //    (h=8), d0=(1,0), d1=(0,1), cruz=+1>0, lado=-1, o0=(40,22), o1=(48,30).
+    //    Un segundo segmento (30,16)->(54,40) en el mismo camino cruza (42,28)
+    //    (dentro del inglete, bisel y arco): no debe cancelarse a blanco.
+    static const TipoUnion uniones[3] = {UNION_MITER, UNION_BISEL, UNION_REDONDA};
+    static const char *nombres[3] = {
+        "devanado trazo: cruz>0 solapado (miter)",
+        "devanado trazo: cruz>0 solapado (bisel)",
+        "devanado trazo: cruz>0 solapado (redonda)",
+    };
+    for (int i = 0; i < 3; i++) {
+        Escena e = escena_u8(64, 64);
+        pintor_grosor(e.p, 16);
+        pintor_union(e.p, uniones[i]);
+        ruta_mover(e.r, 10, 30);
+        ruta_linea(e.r, 40, 30);
+        ruta_linea(e.r, 40, 54);
+        ruta_mover(e.r, 30, 16);
+        ruta_linea(e.r, 54, 40);
+        pintor_trazar(e.p, e.r);
+        espera_alfa(e.l, 42, 28, 255, 0, nombres[i]);
+        escena_libre(e);
+    }
+}
+
 int main(void) {
     prueba_diag();
     prueba_nulos();
@@ -2171,6 +2250,8 @@ int main(void) {
     prueba_deforme();
     prueba_roseta_trazo_sin_franjas();
     prueba_puentes_subfilas();
+    prueba_guion_impar_repetido();
+    prueba_devanado_trazos();
     if (fallos == 0) {
         printf("raster: %d comprobaciones, todo correcto\n", comprobaciones);
         return 0;
