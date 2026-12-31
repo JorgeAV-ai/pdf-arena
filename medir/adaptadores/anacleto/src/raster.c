@@ -4322,8 +4322,220 @@ static void rellenar_banda(Pintor *p, const Ruta *r, ReglaRelleno regla, int y0,
 
 // ------------------------------------------------------------------ trazo
 
+#define DEDUP_CAP_MAX ((size_t)262144u)
+
+typedef struct {
+    uint64_t k[8];
+    Punto d_ini;
+    Punto d_fin;
+    uint8_t tipo;  // 0 = vacío, 1 = línea, 2 = curva
+} SegVisto;
+
+typedef struct {
+    uint64_t k[6];  // p.x, p.y, d0.x, d0.y, d1.x, d1.y
+    uint8_t usado;
+} UnionVisto;
+
+typedef struct {
+    SegVisto *segs;
+    size_t seg_cap;
+    size_t seg_n;
+    UnionVisto *uniones;
+    size_t union_cap;
+    size_t union_n;
+    int capturar_ini;
+    Punto d_ini_capturada;
+} DedupTrazo;
+
+static inline uint64_t dbl_bits_canon(double x) {
+    uint64_t b = 0;
+    memcpy(&b, &x, sizeof b);
+    return b == UINT64_C(0x8000000000000000) ? UINT64_C(0) : b;
+}
+
+static inline uint64_t mezcla_u64(uint64_t h, uint64_t v) {
+    v += UINT64_C(0x9e3779b97f4a7c15);
+    v = (v ^ (v >> 30)) * UINT64_C(0xbf58476d1ce4e5b9);
+    v = (v ^ (v >> 27)) * UINT64_C(0x94d049bb133111eb);
+    v ^= v >> 31;
+    h ^= v;
+    return h * UINT64_C(0x100000001b3);
+}
+
+static uint64_t dedup_seg_hash(uint8_t tipo, const uint64_t k[8]) {
+    uint64_t h = UINT64_C(0xcbf29ce484222325);
+    h = mezcla_u64(h, (uint64_t)tipo);
+    int lim = tipo == 2u ? 8 : 4;
+    for (int i = 0; i < lim; i++) h = mezcla_u64(h, k[i]);
+    return h;
+}
+
+static uint64_t dedup_union_hash(const uint64_t k[6]) {
+    uint64_t h = UINT64_C(0xcbf29ce484222325);
+    for (int i = 0; i < 6; i++) h = mezcla_u64(h, k[i]);
+    return h;
+}
+
+static size_t dedup_cap_inicial(int n) {
+    size_t meta = n > 0 ? (size_t)n * 2u : 256u;
+    if (meta < 256u) meta = 256u;
+    if (meta > 4096u) meta = 4096u;
+    size_t cap = 256u;
+    while (cap < meta) cap <<= 1;
+    return cap;
+}
+
+static int dedup_iniciar(DedupTrazo *d, int n) {
+    memset(d, 0, sizeof *d);
+    size_t seg_cap = dedup_cap_inicial(n);
+    d->segs = calloc(seg_cap, sizeof *d->segs);
+    if (!d->segs) return 0;
+    d->seg_cap = seg_cap;
+    d->uniones = calloc(256u, sizeof *d->uniones);
+    if (d->uniones) d->union_cap = 256u;
+    return 1;
+}
+
+static void dedup_libre(DedupTrazo *d) {
+    free(d->segs);
+    free(d->uniones);
+    memset(d, 0, sizeof *d);
+}
+
+static int dedup_seg_crece(DedupTrazo *d) {
+    if (d->seg_cap >= DEDUP_CAP_MAX) return 0;
+    size_t nueva_cap = d->seg_cap << 1;
+    SegVisto *nueva = calloc(nueva_cap, sizeof *nueva);
+    if (!nueva) return 0;
+    size_t mask = nueva_cap - 1u;
+    for (size_t i = 0; i < d->seg_cap; i++) {
+        if (!d->segs[i].tipo) continue;
+        size_t j = (size_t)dedup_seg_hash(d->segs[i].tipo, d->segs[i].k) & mask;
+        while (nueva[j].tipo) j = (j + 1u) & mask;
+        nueva[j] = d->segs[i];
+    }
+    free(d->segs);
+    d->segs = nueva;
+    d->seg_cap = nueva_cap;
+    return 1;
+}
+
+static int dedup_union_crece(DedupTrazo *d) {
+    if (d->union_cap >= DEDUP_CAP_MAX) return 0;
+    size_t nueva_cap = d->union_cap << 1;
+    UnionVisto *nueva = calloc(nueva_cap, sizeof *nueva);
+    if (!nueva) return 0;
+    size_t mask = nueva_cap - 1u;
+    for (size_t i = 0; i < d->union_cap; i++) {
+        if (!d->uniones[i].usado) continue;
+        size_t j = (size_t)dedup_union_hash(d->uniones[i].k) & mask;
+        while (nueva[j].usado) j = (j + 1u) & mask;
+        nueva[j] = d->uniones[i];
+    }
+    free(d->uniones);
+    d->uniones = nueva;
+    d->union_cap = nueva_cap;
+    return 1;
+}
+
+static const SegVisto *dedup_seg_buscar(const DedupTrazo *d, uint8_t tipo,
+                                        const uint64_t k[8]) {
+    if (!d->seg_cap) return NULL;
+    size_t mask = d->seg_cap - 1u;
+    size_t j = (size_t)dedup_seg_hash(tipo, k) & mask;
+    size_t nbytes = (tipo == 2u ? 8u : 4u) * sizeof(uint64_t);
+    while (d->segs[j].tipo) {
+        if (d->segs[j].tipo == tipo && memcmp(d->segs[j].k, k, nbytes) == 0)
+            return &d->segs[j];
+        j = (j + 1u) & mask;
+    }
+    return NULL;
+}
+
+static void dedup_seg_insertar(DedupTrazo *d, uint8_t tipo, const uint64_t k[8],
+                               Punto d_ini, Punto d_fin) {
+    if (!d->seg_cap) return;
+    if (d->seg_n * 2u >= d->seg_cap && !dedup_seg_crece(d)) return;
+    size_t mask = d->seg_cap - 1u;
+    size_t j = (size_t)dedup_seg_hash(tipo, k) & mask;
+    size_t nbytes = (tipo == 2u ? 8u : 4u) * sizeof(uint64_t);
+    while (d->segs[j].tipo) {
+        if (d->segs[j].tipo == tipo && memcmp(d->segs[j].k, k, nbytes) == 0) return;
+        j = (j + 1u) & mask;
+    }
+    memcpy(d->segs[j].k, k, nbytes);
+    d->segs[j].tipo = tipo;
+    d->segs[j].d_ini = d_ini;
+    d->segs[j].d_fin = d_fin;
+    d->seg_n++;
+}
+
+static int dedup_union_vista(DedupTrazo *d, Punto p, Punto d0, Punto d1) {
+    if (!d->union_cap) return 0;
+    uint64_t k[6] = {
+        dbl_bits_canon(p.x),  dbl_bits_canon(p.y),
+        dbl_bits_canon(d0.x), dbl_bits_canon(d0.y),
+        dbl_bits_canon(d1.x), dbl_bits_canon(d1.y),
+    };
+    size_t mask = d->union_cap - 1u;
+    size_t j = (size_t)dedup_union_hash(k) & mask;
+    while (d->uniones[j].usado) {
+        if (memcmp(d->uniones[j].k, k, sizeof k) == 0) return 1;
+        j = (j + 1u) & mask;
+    }
+    if (d->union_n * 2u >= d->union_cap) {
+        if (!dedup_union_crece(d)) return 0;
+        mask = d->union_cap - 1u;
+        j = (size_t)dedup_union_hash(k) & mask;
+        while (d->uniones[j].usado) j = (j + 1u) & mask;
+    }
+    memcpy(d->uniones[j].k, k, sizeof k);
+    d->uniones[j].usado = 1u;
+    d->union_n++;
+    return 0;
+}
+
+static int dedup_clave_linea(Punto p0, Punto p1, uint64_t k[8]) {
+    uint64_t fwd[4] = {
+        dbl_bits_canon(p0.x), dbl_bits_canon(p0.y),
+        dbl_bits_canon(p1.x), dbl_bits_canon(p1.y),
+    };
+    uint64_t rev[4] = {fwd[2], fwd[3], fwd[0], fwd[1]};
+    int usar_rev = 0;
+    for (int i = 0; i < 4; i++) {
+        if (fwd[i] != rev[i]) {
+            usar_rev = rev[i] < fwd[i];
+            break;
+        }
+    }
+    memcpy(k, usar_rev ? rev : fwd, 4u * sizeof(uint64_t));
+    return usar_rev;
+}
+
+static int dedup_clave_curva(Punto p0, Punto p1, Punto p2, Punto p3, uint64_t k[8]) {
+    uint64_t fwd[8] = {
+        dbl_bits_canon(p0.x), dbl_bits_canon(p0.y),
+        dbl_bits_canon(p1.x), dbl_bits_canon(p1.y),
+        dbl_bits_canon(p2.x), dbl_bits_canon(p2.y),
+        dbl_bits_canon(p3.x), dbl_bits_canon(p3.y),
+    };
+    uint64_t rev[8] = {
+        fwd[6], fwd[7], fwd[4], fwd[5], fwd[2], fwd[3], fwd[0], fwd[1],
+    };
+    int usar_rev = 0;
+    for (int i = 0; i < 8; i++) {
+        if (fwd[i] != rev[i]) {
+            usar_rev = rev[i] < fwd[i];
+            break;
+        }
+    }
+    memcpy(k, usar_rev ? rev : fwd, 8u * sizeof(uint64_t));
+    return usar_rev;
+}
+
 typedef struct {
     Ruta *contorno;
+    DedupTrazo *dedup;
     double mitad;
     double limite;
     double tol_arco;
@@ -4391,6 +4603,7 @@ static void tz_union(Trazador *t, Punto p, Punto d1) {
     double h = t->mitad;
     if (!isfinite(h) || !(h > 0)) return;
     if (dot > 1.0 - 1e-12) return;  // recto
+    if (t->dedup && dedup_union_vista(t->dedup, p, d0, d1)) return;
     Punto n0 = pto_perp(d0), n1 = pto_perp(d1);
     if (dot < -1.0 + 1e-6) {
         // giro de 180°: media vuelta alrededor del vértice
@@ -4555,6 +4768,10 @@ static void tz_linea(Trazador *t, Punto p) {
         return;
     }
     Punto d = pto_escala(delta, 1.0 / l);
+    if (t->dedup && t->dedup->capturar_ini) {
+        t->dedup->d_ini_capturada = d;
+        t->dedup->capturar_ini = 0;
+    }
     tz_union(t, a, d);
     tz_cuadro(t, a, p, d);
     t->dir_ant = d;
@@ -4618,6 +4835,145 @@ DEFINE_APLANAR(aplanar_ruta_trazo, ReceptorTrazo, rt_mover, rt_linea, rt_cerrar,
                aplanar_curva_trazo, rt_rota, rt_marca)
 
 #undef DEFINE_APLANAR
+
+static int dir_unitaria(Punto a, Punto b, Punto *out) {
+    double dx = b.x - a.x, dy = b.y - a.y;
+    double l = hypot(dx, dy);
+    if (!(l > 0.0) || !isfinite(l)) return 0;
+    double ux = dx / l, uy = dy / l;
+    if (!isfinite(ux) || !isfinite(uy)) return 0;
+    *out = pto(ux, uy);
+    return 1;
+}
+
+static int curva_tangentes(Punto p0, Punto p1, Punto p2, Punto p3,
+                           Punto *d_ini, Punto *d_fin) {
+    if (!dir_unitaria(p0, p1, d_ini) &&
+        !dir_unitaria(p0, p2, d_ini) &&
+        !dir_unitaria(p0, p3, d_ini))
+        return 0;
+    if (!dir_unitaria(p2, p3, d_fin) &&
+        !dir_unitaria(p1, p3, d_fin) &&
+        !dir_unitaria(p0, p3, d_fin))
+        return 0;
+    return 1;
+}
+
+// Variante de aplanar_ruta_trazo con deduplicación de segmentos y uniones
+// exactos para evitar explosiones en trazos de ida y vuelta sobre el mismo arco.
+static void aplanar_ruta_trazo_dedup(const Ruta *r, Matriz m, double tol,
+                                     ReceptorTrazo *u, const Banda *banda,
+                                     DedupTrazo *dedup) {
+    Presupuesto pr = PRESUPUESTO_INICIAL;
+    Punto actual = {0, 0}, inicio = {0, 0};
+    int hay = 0;
+    int k = 0;
+    if (rt_rota(u)) return;
+    for (int i = 0; i < r->n; i++) {
+        switch (r->cmd[i]) {
+        case CMD_MOVER: {
+            Punto q = matriz_aplica(m, ruta_punto(r, k++));
+            rt_mover(u, q);
+            actual = q;
+            inicio = q;
+            hay = 1;
+            break;
+        }
+        case CMD_LINEA: {
+            Punto q = matriz_aplica(m, ruta_punto(r, k++));
+            if (!hay) {
+                rt_mover(u, actual);
+                inicio = actual;
+                hay = 1;
+            }
+            Punto d;
+            if (isfinite(actual.x) && isfinite(actual.y) &&
+                isfinite(q.x) && isfinite(q.y) &&
+                hypot(q.x - actual.x, q.y - actual.y) >= 1e-12 &&
+                dir_unitaria(actual, q, &d)) {
+                uint64_t llave[8] = {0};
+                int rev = dedup_clave_linea(actual, q, llave);
+                const SegVisto *s = dedup_seg_buscar(dedup, 1u, llave);
+                if (s) {
+                    Punto d_ini_u = rev ? pto(-s->d_fin.x, -s->d_fin.y) : s->d_ini;
+                    Punto d_fin_u = rev ? pto(-s->d_ini.x, -s->d_ini.y) : s->d_fin;
+                    u->tz.hay_tramo = 1;
+                    tz_union(&u->tz, actual, d_ini_u);
+                    u->tz.dir_ant = d_fin_u;
+                    u->tz.hay_dir = 1;
+                    u->tz.actual = q;
+                    actual = q;
+                    break;
+                }
+                Punto d_can = rev ? pto(-d.x, -d.y) : d;
+                dedup_seg_insertar(dedup, 1u, llave, d_can, d_can);
+            }
+            rt_linea(u, q);
+            actual = q;
+            break;
+        }
+        case CMD_CURVA: {
+            Punto p0 = actual;
+            Punto p1 = matriz_aplica(m, ruta_punto(r, k));
+            Punto p2 = matriz_aplica(m, ruta_punto(r, k + 1));
+            Punto p3 = matriz_aplica(m, ruta_punto(r, k + 2));
+            k += 3;
+            if (!hay) {
+                rt_mover(u, p0);
+                inicio = p0;
+                hay = 1;
+            }
+            if (banda && banda->margen != 0.0 && !curva_toca_banda(p0, p1, p2, p3, banda)) {
+                actual = p3;
+                break;
+            }
+            Punto d_ini, d_fin;
+            if (isfinite(p0.x) && isfinite(p0.y) && isfinite(p1.x) && isfinite(p1.y) &&
+                isfinite(p2.x) && isfinite(p2.y) && isfinite(p3.x) && isfinite(p3.y) &&
+                curva_tangentes(p0, p1, p2, p3, &d_ini, &d_fin)) {
+                uint64_t llave[8] = {0};
+                int rev = dedup_clave_curva(p0, p1, p2, p3, llave);
+                const SegVisto *s = dedup_seg_buscar(dedup, 2u, llave);
+                if (s) {
+                    Punto d_ini_u = rev ? pto(-s->d_fin.x, -s->d_fin.y) : s->d_ini;
+                    Punto d_fin_u = rev ? pto(-s->d_ini.x, -s->d_ini.y) : s->d_fin;
+                    u->tz.hay_tramo = 1;
+                    tz_union(&u->tz, p0, d_ini_u);
+                    u->tz.dir_ant = d_fin_u;
+                    u->tz.hay_dir = 1;
+                    u->tz.actual = p3;
+                    actual = p3;
+                    break;
+                }
+                dedup->capturar_ini = 1;
+                aplanar_curva_trazo(u, p0, p1, p2, p3, tol, 0, banda, &pr);
+                if (!pr.rota && !rt_rota(u) && !dedup->capturar_ini) {
+                    Punto d_ini_emit = dedup->d_ini_capturada;
+                    Punto d_fin_emit = u->tz.dir_ant;
+                    if (rev) {
+                        dedup_seg_insertar(dedup, 2u, llave,
+                                           pto(-d_fin_emit.x, -d_fin_emit.y),
+                                           pto(-d_ini_emit.x, -d_ini_emit.y));
+                    } else {
+                        dedup_seg_insertar(dedup, 2u, llave, d_ini_emit, d_fin_emit);
+                    }
+                }
+                dedup->capturar_ini = 0;
+                actual = p3;
+                break;
+            }
+            aplanar_curva_trazo(u, p0, p1, p2, p3, tol, 0, banda, &pr);
+            actual = p3;
+            break;
+        }
+        case CMD_CERRAR:
+            if (hay) rt_cerrar(u);
+            actual = inicio;
+            break;
+        }
+    }
+    if (pr.rota && !rt_rota(u)) rt_marca(u);
+}
 
 // ---------------------------------------------------- guiones
 
@@ -5779,8 +6135,17 @@ void pintor_trazar_rango(Pintor *p, const Ruta *r, int y0, int y1) {
         rt.tz.esc_arco = esc_arco;
         rt.tz.union_ = p->union_;
         rt.tz.extremo = p->extremo;
-        aplanar_ruta_trazo(r, m_trazo, tol_trazo, &rt, banda_ptr);
+        DedupTrazo dedup;
+        memset(&dedup, 0, sizeof dedup);
+        int usa_dedup = r->n >= 64 && dedup_iniciar(&dedup, r->n);
+        if (usa_dedup) {
+            rt.tz.dedup = &dedup;
+            aplanar_ruta_trazo_dedup(r, m_trazo, tol_trazo, &rt, banda_ptr, &dedup);
+        } else {
+            aplanar_ruta_trazo(r, m_trazo, tol_trazo, &rt, banda_ptr);
+        }
         if (rt.tz.en_curso) tz_termina(&rt.tz);
+        if (usa_dedup) dedup_libre(&dedup);
         rellenar_banda(p, contorno, REGLA_NO_NULA, y0, y1, m_relleno, p->trazo, 1.0f, NULL, 0);
     } else if (periodo < 0.5) {
         // Guion microscópico: proporción encendida del patrón, con los remates

@@ -2197,6 +2197,85 @@ static void prueba_devanado_trazos(void) {
     }
 }
 
+static void prueba_trazo_ida_y_vuelta(void) {
+    const double k = 0.5523, rad = 200.0;
+    const double x0 = 50.0 + rad, y0 = 50.0;
+    const double x1 = 50.0 + rad, y1 = 50.0 + rad * k;
+    const double x2 = 50.0 + rad * k, y2 = 50.0 + rad;
+    const double x3 = 50.0, y3 = 50.0 + rad;
+
+    // 1. Arco cúbico que va y vuelve 1000 veces (r->n >= 64, con deduplicación):
+    //    debe coincidir byte a byte con un único rebote (m c c S, r->n < 64,
+    //    sin deduplicación) para los tres pares extremo+unión.
+    static const struct {
+        TipoExtremo ext;
+        TipoUnion uni;
+        const char *nombre;
+    } casos[3] = {
+        {EXTREMO_REDONDO, UNION_REDONDA, "ida y vuelta: redondo/redonda"},
+        {EXTREMO_CUADRADO, UNION_MITER, "ida y vuelta: cuadrado/miter"},
+        {EXTREMO_RECTO, UNION_MITER, "ida y vuelta: recto/miter"},
+    };
+    for (int i = 0; i < 3; i++) {
+        Escena ref = escena_u8(280, 280);
+        pintor_grosor(ref.p, 6);
+        pintor_extremo(ref.p, casos[i].ext);
+        pintor_union(ref.p, casos[i].uni);
+        ruta_mover(ref.r, x0, y0);
+        ruta_curva(ref.r, x1, y1, x2, y2, x3, y3);
+        ruta_curva(ref.r, x2, y2, x1, y1, x0, y0);
+        ruta_curva(ref.r, x1, y1, x2, y2, x3, y3);
+        pintor_trazar(ref.p, ref.r);
+
+        Escena rep = escena_u8(280, 280);
+        pintor_grosor(rep.p, 6);
+        pintor_extremo(rep.p, casos[i].ext);
+        pintor_union(rep.p, casos[i].uni);
+        ruta_mover(rep.r, x0, y0);
+        ruta_curva(rep.r, x1, y1, x2, y2, x3, y3);
+        for (int j = 0; j < 500; j++) {
+            ruta_curva(rep.r, x2, y2, x1, y1, x0, y0);
+            ruta_curva(rep.r, x1, y1, x2, y2, x3, y3);
+        }
+        pintor_trazar(rep.p, rep.r);
+
+        comprueba(lienzos_iguales(ref.l, rep.l), casos[i].nombre);
+        comprueba(suma_alfa(rep.l) > 0, "ida y vuelta: pinta cobertura");
+        escena_libre(ref);
+        escena_libre(rep);
+    }
+
+    // 2. Trazo cerrado de ida y vuelta (r->n = 102 >= 64, con deduplicación):
+    //    debe coincidir byte a byte con m c c h S (r->n = 4 < 64) sin NaN ni
+    //    exceso de cobertura.
+    Escena c_ref = escena_u8(280, 280);
+    pintor_grosor(c_ref.p, 6);
+    pintor_extremo(c_ref.p, EXTREMO_REDONDO);
+    pintor_union(c_ref.p, UNION_REDONDA);
+    ruta_mover(c_ref.r, x0, y0);
+    ruta_curva(c_ref.r, x1, y1, x2, y2, x3, y3);
+    ruta_curva(c_ref.r, x2, y2, x1, y1, x0, y0);
+    ruta_cerrar(c_ref.r);
+    pintor_trazar(c_ref.p, c_ref.r);
+
+    Escena c_rep = escena_u8(280, 280);
+    pintor_grosor(c_rep.p, 6);
+    pintor_extremo(c_rep.p, EXTREMO_REDONDO);
+    pintor_union(c_rep.p, UNION_REDONDA);
+    ruta_mover(c_rep.r, x0, y0);
+    ruta_curva(c_rep.r, x1, y1, x2, y2, x3, y3);
+    for (int j = 0; j < 50; j++) {
+        ruta_curva(c_rep.r, x2, y2, x1, y1, x0, y0);
+        if (j + 1 < 50) ruta_curva(c_rep.r, x1, y1, x2, y2, x3, y3);
+    }
+    ruta_cerrar(c_rep.r);
+    pintor_trazar(c_rep.p, c_rep.r);
+
+    comprueba(lienzos_iguales(c_ref.l, c_rep.l), "ida y vuelta cerrado: igual a m c c h S");
+    escena_libre(c_ref);
+    escena_libre(c_rep);
+}
+
 int main(void) {
     prueba_diag();
     prueba_nulos();
@@ -2252,6 +2331,7 @@ int main(void) {
     prueba_puentes_subfilas();
     prueba_guion_impar_repetido();
     prueba_devanado_trazos();
+    prueba_trazo_ida_y_vuelta();
     if (fallos == 0) {
         printf("raster: %d comprobaciones, todo correcto\n", comprobaciones);
         return 0;
