@@ -878,7 +878,7 @@ typedef struct {
     char nombre[64];
     Fuente *fuente;
     uint8_t *datos;  // fuente incrustada: se libera tras su Fuente
-    CMap *cmap;
+    const CMap *cmap;  // prestado de it->cmaps
     uint8_t *cid_a_gid;
     size_t cid_a_gid_n;
     int simbolica;
@@ -919,6 +919,7 @@ typedef struct {
     const PdfObj *fuente_obj;
     double interletra, interpalabra, escala_h, subida, leading;
     int modo_render;
+    int tk;  // /TK (ISO 32000-1 Tabla 52: true por defecto)
     size_t n_recortes;
     size_t clip_base;
     uint64_t clip_id;
@@ -1041,6 +1042,8 @@ typedef struct {
     // Contornos de recorte de texto (Tr 4-7) acumulados dentro de BT..ET:
     // se aplican juntos como una sola ruta en ET (ISO 32000-1 §9.3.6).
     int en_texto;
+    int bt_grupo_ko;
+    int bt_grupo_ko_estado;
     RutaContenido clip_texto;
     Segmento *clip_texto_buf;
     size_t clip_texto_cap;
@@ -2068,9 +2071,12 @@ static int fuente_type3(Interprete *it, const PdfObj *f) {
     return s && strcmp(s, "Type3") == 0;
 }
 
-static const CMap *cmap_de_enc(Interprete *it, const PdfObj *enc) {
+static const CMap *cmap_de_enc_prof(Interprete *it, const PdfObj *enc,
+                                    const PdfObj *vistos[16], int prof) {
     enc = resuelve(it, enc);
-    if (!enc) return NULL;
+    if (!enc || prof >= 16) return NULL;
+    for (int i = 0; i < prof; i++)
+        if (vistos[i] == enc) return NULL;
     for (int i = 0; i < it->n_cmaps; i++)
         if (it->cmaps[i].enc == enc) return it->cmaps[i].cmap;
     CMap *cm = NULL;
@@ -2083,6 +2089,14 @@ static const CMap *cmap_de_enc(Interprete *it, const PdfObj *enc) {
         if (cb) {
             cm = cmap_parse(cb, cn);
             free(cb);
+        }
+        if (cm) {
+            const PdfObj *use_cm = dget(it, enc, "UseCMap");
+            if (use_cm) {
+                vistos[prof] = enc;
+                const CMap *padre = cmap_de_enc_prof(it, use_cm, vistos, prof + 1);
+                if (padre) cmap_establecer_padre(cm, padre);
+            }
         }
     }
     if (it->n_cmaps == it->cap_cmaps) {
@@ -2099,6 +2113,12 @@ static const CMap *cmap_de_enc(Interprete *it, const PdfObj *enc) {
     it->cmaps[it->n_cmaps].cmap = cm;
     it->n_cmaps++;
     return cm;
+}
+
+static const CMap *cmap_de_enc(Interprete *it, const PdfObj *enc) {
+    const PdfObj *vistos[16];
+    memset(vistos, 0, sizeof vistos);
+    return cmap_de_enc_prof(it, enc, vistos, 0);
 }
 
 // Se define tras bucle(): ejecuta los CharProcs de una fuente Type3.
@@ -2370,17 +2390,7 @@ static FuenteTexto *fuente_texto_info(Interprete *it, const Estado *e) {
         }
         if (f && fuente_type0(it, objeto)) {
             const PdfObj *enc = dget(it, objeto, "Encoding");
-            if (enc && pdf_tipo(enc) == PDF_NOMBRE) {
-                const char *en = pdf_nombre(enc);
-                if (en && en[0]) cm = cmap_parse((const uint8_t *)en, strlen(en));
-            } else if (enc && pdf_tipo(enc) == PDF_STREAM) {
-                size_t cn = 0;
-                uint8_t *cb = pdf_stream(enc, &cn);
-                if (cb) {
-                    cm = cmap_parse(cb, cn);
-                    free(cb);
-                }
-            }
+            cm = enc ? cmap_de_enc(it, enc) : NULL;
             if (!df_comp) {
                 const PdfObj *dfs = dget(it, objeto, "DescendantFonts");
                 if (dfs && pdf_tipo(dfs) == PDF_ARRAY)
@@ -2396,7 +2406,6 @@ static FuenteTexto *fuente_texto_info(Interprete *it, const Estado *e) {
         f = fuente_estandar14(e->fuente[0] ? e->fuente : "Helvetica");
     }
     if (!f) {
-        if (cm) cmap_libre(cm);
         free(cid_a_gid);
         return NULL;
     }
@@ -2406,7 +2415,6 @@ static FuenteTexto *fuente_texto_info(Interprete *it, const Estado *e) {
         if (!nf) {
             fuente_libre(f);
             free(datos);
-            if (cm) cmap_libre(cm);
             free(cid_a_gid);
             return NULL;
         }
@@ -2430,7 +2438,6 @@ static void suelta_fuentes_texto(Interprete *it) {
     for (int i = 0; i < it->n_fuentes; i++) {
         fuente_libre(it->fuentes[i].fuente);
         free(it->fuentes[i].datos);
-        if (it->fuentes[i].cmap) cmap_libre(it->fuentes[i].cmap);
         free(it->fuentes[i].cid_a_gid);
     }
     free(it->fuentes);
@@ -2608,7 +2615,15 @@ static void clip_texto_anexar(Interprete *it, const RutaContenido *r) {
     it->clip_texto.caja = rect_union(it->clip_texto.caja, r->caja);
 }
 
+static void cierra_bt_ko(Interprete *it) {
+    if (it->bt_grupo_ko) {
+        if (it->disp && it->disp->grupo_fin) it->disp->grupo_fin(it->ctx);
+        it->bt_grupo_ko = 0;
+    }
+}
+
 static void texto_fin(Interprete *it) {
+    cierra_bt_ko(it);
     it->en_texto = 0;
     if (it->clip_texto.n > 0) {
         clip_apunta(it, &it->clip_texto, REGLA_NO_CERO);
@@ -2727,6 +2742,21 @@ static void mostrar(Interprete *it, const unsigned char *s, size_t n) {
     int es_glifo_unico = (dibuja_texto && !dibuja_patron && mr == 0 && !e->smask &&
                           (!e->fusion || strcmp(e->fusion, "Normal") == 0) &&
                           glifo_unico_n);
+    if (dibuja_texto && it->en_texto && !it->bt_grupo_ko && e->tk != 0 &&
+        (e->opacidad_r < 1.0 - 1e-6 || e->opacidad_t < 1.0 - 1e-6 ||
+         (e->fusion && strcmp(e->fusion, "Normal") != 0)) &&
+        it->disp->grupo_inicio && it->disp->grupo_fin) {
+        Grupo gko;
+        memset(&gko, 0, sizeof gko);
+        gko.fusion = "Normal";
+        gko.alfa = 1.0;
+        gko.aislado = 0;
+        gko.knockout = 1;
+        gko.caja = it->caja_clip;
+        it->disp->grupo_inicio(it->ctx, &gko);
+        it->bt_grupo_ko = 1;
+        it->bt_grupo_ko_estado = it->n_estado;
+    }
     int grupo = (dibuja_texto || dibuja_patron) && !es_glifo_unico
                     ? abre_grupo_objeto(it, e->opacidad_r)
                     : 0;
@@ -2778,6 +2808,9 @@ static void mostrar(Interprete *it, const unsigned char *s, size_t n) {
         t.interletra = e->interletra;
         t.interpalabra = e->interpalabra;
         t.escala_h = e->escala_h;
+        t.guion_trazo = e->n_guion > 0 ? e->guion : NULL;
+        t.n_guion_trazo = e->n_guion;
+        t.fase_trazo = e->fase;
         Clip clip = clip_actual(it);
         it->disp->texto(it->ctx, &t, &clip);
     }
@@ -2955,6 +2988,8 @@ static void aplica_extgstate(Interprete *it, const PdfObj *eg) {
     if (o && pdf_tipo(o) == PDF_NUM) e->opacidad_t = pdf_num(o, 0);
     o = dget(it, eg, "ca");
     if (o && pdf_tipo(o) == PDF_NUM) e->opacidad_r = pdf_num(o, 0);
+    o = dget(it, eg, "TK");
+    if (o && pdf_tipo(o) == PDF_BOOL) e->tk = pdf_bool(o, 1);
     o = dget(it, eg, "LW");
     if (o && pdf_tipo(o) == PDF_NUM) e->grosor = pdf_num(o, 0);
     o = dget(it, eg, "LC");
@@ -3428,6 +3463,7 @@ static void cierra_marco(Interprete *it) {
         if (it->error == A_OK && !it->cerrando) fm->completo = 1;
     }
     if (cierra_q) {
+        if (it->bt_grupo_ko && it->bt_grupo_ko_estado >= base) cierra_bt_ko(it);
         if (it->n_estado > base) {
             it->estado = it->pila_estado[base];
             it->n_estado = base;
@@ -4710,6 +4746,7 @@ static void op_Q(Interprete *it) {
     }
     if (it->n_estado > suelo) {
         it->n_estado--;
+        if (it->bt_grupo_ko && it->n_estado < it->bt_grupo_ko_estado) cierra_bt_ko(it);
         it->estado = it->pila_estado[it->n_estado];
         it->n_recortes = it->estado.n_recortes;
         it->clip_base = it->estado.clip_base;
@@ -8081,6 +8118,7 @@ static void inicia(Interprete *it, PdfDoc *doc, const Dispositivo *disp, void *c
     it->estado.opacidad_r = 1;
     it->estado.opacidad_t = 1;
     it->estado.escala_h = 1;
+    it->estado.tk = 1;
     it->camino.caja = rect_vacio();
     it->caja_clip = (Rect){-INFINITY, -INFINITY, INFINITY, INFINITY};
     it->limite_operaciones = ajustes && ajustes->limite_operaciones > 0
@@ -8097,6 +8135,7 @@ static void inicia(Interprete *it, PdfDoc *doc, const Dispositivo *disp, void *c
 
 static void termina(Interprete *it) {
     it->cerrando = 1;
+    cierra_bt_ko(it);
     while (it->n_marcos > 0) cierra_marco(it);
     free(it->clip_texto_buf);
     it->clip_texto_buf = NULL;

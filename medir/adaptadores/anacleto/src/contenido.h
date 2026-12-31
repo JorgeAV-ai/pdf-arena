@@ -85,6 +85,9 @@ typedef struct {
     double interletra;        // Tc
     double interpalabra;      // Tw
     double escala_h;          // Tz/100 (si != 0)
+    const double *guion_trazo;
+    int n_guion_trazo;
+    double fase_trazo;
 } Texto;
 
 // Relleno con patrón (/Pattern cs /P1 scn, o no coloreado

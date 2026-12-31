@@ -253,6 +253,8 @@ typedef struct {
     GlifoBit *glifos_cache;
     CMap *cmap;
     CMap *to_unicode;
+    CMap *cmaps_extra[16];
+    int n_cmaps_extra;
     int es_utf16_be;
     int es_cjk_fallback;
     int es_fallback;
@@ -273,9 +275,11 @@ typedef struct {
     int n_rangos_w;
 } FuenteGuardada;
 
-// Función PDF (tipos 0, 2, 3 y 4) ya preparada para evaluarse.
+// Función PDF (tipos 0, 2, 3, 4 y 5 compuesto por canal) ya preparada para evaluarse.
 typedef struct FuncionPdf FuncionPdf;
 struct FuncionPdf {
+    const PdfObj *obj;
+    int cargando;
     int tipo;
     int n_entrada, n_salida;
     double dominio[2 * FUNCION_MAX_DIM];
@@ -290,11 +294,12 @@ struct FuncionPdf {
     // Tipo 2 (exponencial).
     double c0[FUNCION_MAX_DIM], c1[FUNCION_MAX_DIM];
     double exponente;
-    // Tipo 3 (concatenada).
-    FuncionPdf *hijos[FUNCION_MAX_DIM];
+    // Tipo 3 (concatenada) y tipo 5 (array de funciones por canal).
+    FuncionPdf **hijos;
     int n_hijos;
-    double limites[FUNCION_MAX_DIM];
-    double codifica_hijos[2 * FUNCION_MAX_DIM];
+    int cap_hijos;
+    double *limites;
+    double *codifica_hijos;
     // Tipo 4 (calculadora PostScript).
     JitFunc *jit;
     const uint8_t *codigo;  // flujo de la función, para el intérprete de respaldo
@@ -311,6 +316,7 @@ typedef struct Flujo {
 // Todo lo que vive durante un sombreado: funciones, flujos y espacio de color.
 typedef struct {
     FuncionPdf *funciones;
+    int n_funciones;
     Flujo *flujos;
     FuncionPdf *funcion;  // la del /Function del sombreado
     ColorEspacio *espacio;
@@ -5603,6 +5609,11 @@ static void fuente_guardada_libre(FuenteGuardada *g) {
     }
     if (g->cmap) cmap_libre(g->cmap);
     if (g->to_unicode) cmap_libre(g->to_unicode);
+    for (int ci = 0; ci < g->n_cmaps_extra; ci++) {
+        if (g->cmaps_extra[ci]) cmap_libre(g->cmaps_extra[ci]);
+        g->cmaps_extra[ci] = NULL;
+    }
+    g->n_cmaps_extra = 0;
     free(g->cid_a_gid);
     if (g->rangos_w) {
         for (int i = 0; i < g->n_rangos_w; i++) free(g->rangos_w[i].ws);
@@ -5788,6 +5799,46 @@ static int w2_buscar(const PdfObj *w2, uint32_t cid, double *vx, double *vy, dou
 // Fuente del objeto PDF, cargada una sola vez y guardada hasta destruir el
 // dispositivo. Prefiere la fuente incrustada (FontFile2/3) y, si no, sustituye
 // la estándar 14 por su nombre base.
+static CMap *cargar_cmap_con_herencia(PdfDoc *doc, const PdfObj *enc,
+                                      CMap **extras, int *n_extras,
+                                      int cap_extras, const PdfObj *vistos[16],
+                                      int prof) {
+    enc = pdf_resolver(doc, enc);
+    if (!enc || prof >= 16) return NULL;
+    for (int i = 0; i < prof; i++)
+        if (vistos[i] == enc) return NULL;
+    CMap *cm = NULL;
+    if (pdf_tipo(enc) == PDF_NOMBRE) {
+        const char *en = pdf_nombre(enc);
+        if (en && en[0]) cm = cmap_parse((const uint8_t *)en, strlen(en));
+    } else if (pdf_tipo(enc) == PDF_STREAM) {
+        size_t cn = 0;
+        uint8_t *cb = pdf_stream(enc, &cn);
+        if (cb) {
+            cm = cmap_parse(cb, cn);
+            free(cb);
+        }
+        if (cm) {
+            const PdfObj *use_cm = pdf_dict_get(enc, "UseCMap");
+            if (use_cm && *n_extras < cap_extras) {
+                vistos[prof] = enc;
+                CMap *padre = cargar_cmap_con_herencia(doc, use_cm, extras,
+                                                       n_extras, cap_extras,
+                                                       vistos, prof + 1);
+                if (padre) {
+                    if (*n_extras < cap_extras) {
+                        extras[(*n_extras)++] = padre;
+                        cmap_establecer_padre(cm, padre);
+                    } else {
+                        cmap_libre(padre);
+                    }
+                }
+            }
+        }
+    }
+    return cm;
+}
+
 static FuenteGuardada *fuente_guardada_de_objeto(DispositivoAnacleto *d, const PdfObj *obj) {
     if (!obj) return NULL;
     for (size_t i = 0; i < d->n_fuentes; i++)
@@ -5919,6 +5970,8 @@ static FuenteGuardada *fuente_guardada_de_objeto(DispositivoAnacleto *d, const P
     if (simbolica) fuente_establecer_simbolica(f, 1);
 
     CMap *cm = NULL;
+    CMap *cmaps_extra[16] = {0};
+    int n_cmaps_extra = 0;
     uint8_t *cid_a_gid = NULL;
     size_t cid_a_gid_n = 0;
     int wmode = 0;
@@ -5931,19 +5984,11 @@ static FuenteGuardada *fuente_guardada_de_objeto(DispositivoAnacleto *d, const P
     int tiene_anchos_simple = 0;
     if (nombre_sub && strcmp(nombre_sub, "Type0") == 0) {
         const PdfObj *enc = pdf_resolver(d->doc, pdf_dict_get(obj, "Encoding"));
-        if (enc && pdf_tipo(enc) == PDF_NOMBRE) {
-            const char *en = pdf_nombre(enc);
-            if (en && strcmp(en, "Identity-V") == 0) cm = cmap_identidad(1);
-            else if (en && strcmp(en, "Identity-H") == 0) cm = cmap_identidad(0);
-            else if (en && strcmp(en, "OneByteIdentityH") == 0) cm = cmap_identidad_1byte(0);
-        } else if (enc && pdf_tipo(enc) == PDF_STREAM) {
-            size_t cn = 0;
-            uint8_t *cb = pdf_stream(enc, &cn);
-            if (cb) {
-                cm = cmap_parse(cb, cn);
-                free(cb);
-            }
-            if (cm) {
+        if (enc) {
+            const PdfObj *vistos[16] = {0};
+            cm = cargar_cmap_con_herencia(d->doc, enc, cmaps_extra,
+                                          &n_cmaps_extra, 16, vistos, 0);
+            if (cm && pdf_tipo(enc) == PDF_STREAM) {
                 const PdfObj *wm = pdf_dict_get(enc, "WMode");
                 if (wm && (int)pdf_num(wm, 0) != 0) wmode = 1;
             }
@@ -6010,6 +6055,8 @@ static FuenteGuardada *fuente_guardada_de_objeto(DispositivoAnacleto *d, const P
             free(datos);
             if (cm) cmap_libre(cm);
             if (to_uni) cmap_libre(to_uni);
+            for (int ci = 0; ci < n_cmaps_extra; ci++)
+                if (cmaps_extra[ci]) cmap_libre(cmaps_extra[ci]);
             free(cid_a_gid);
             if (rangos_w) {
                 for (int i = 0; i < n_rangos_w; i++) free(rangos_w[i].ws);
@@ -6028,6 +6075,8 @@ static FuenteGuardada *fuente_guardada_de_objeto(DispositivoAnacleto *d, const P
     d->fuentes[idx].glifos_cache = NULL;
     d->fuentes[idx].cmap = cm;
     d->fuentes[idx].to_unicode = to_uni;
+    memcpy(d->fuentes[idx].cmaps_extra, cmaps_extra, sizeof cmaps_extra);
+    d->fuentes[idx].n_cmaps_extra = n_cmaps_extra;
     d->fuentes[idx].es_utf16_be = es_utf16_be;
     d->fuentes[idx].es_cjk_fallback = es_cjk_fallback;
     d->fuentes[idx].es_fallback = es_fallback;
@@ -7054,10 +7103,21 @@ static void texto(void *base, const Texto *t, const Clip *clip) {
                                         c_relleno, &sucio_texto);
                                 }
                             }
-                            if (!pintado_cache)
+                            if (!pintado_cache) {
+                                Estado e_txt = *e;
+                                if (t->guion_trazo && t->n_guion_trazo > 0) {
+                                    e_txt.guion = t->guion_trazo;
+                                    e_txt.nguion = t->n_guion_trazo;
+                                    e_txt.fase = t->fase_trazo;
+                                } else {
+                                    e_txt.guion = NULL;
+                                    e_txt.nguion = 0;
+                                    e_txt.fase = 0.0;
+                                }
                                 glifo_pintar(d, &g, gm_draw, recorte, c_relleno, c_trazo,
-                                             rellena, traza, syn_bold, e, grosor_px, extremo_t,
+                                             rellena, traza, syn_bold, &e_txt, grosor_px, extremo_t,
                                              union_t, inglete_t);
+                            }
                         }
                     }
                 }
@@ -7109,6 +7169,15 @@ static double limita(double v, double a, double b) {
 static void funcion_eval(const FuncionPdf *f, const double *in, int n_in, double *out) {
     if (!f) return;
     for (int k = 0; k < f->n_salida; k++) out[k] = 0;
+    if (f->tipo == 5) {
+        if (!f->hijos) return;
+        for (int k = 0; k < f->n_hijos && k < f->n_salida; k++) {
+            double tmp_sub[FUNCION_MAX_DIM] = {0};
+            if (f->hijos[k]) funcion_eval(f->hijos[k], in, n_in, tmp_sub);
+            out[k] = tmp_sub[0];
+        }
+        return;
+    }
     double x[FUNCION_MAX_DIM] = {0};
     for (int i = 0; i < f->n_entrada && i < FUNCION_MAX_DIM; i++) {
         double v = (in && i < n_in) ? in[i] : 0.0;
@@ -7196,7 +7265,7 @@ static void funcion_eval(const FuncionPdf *f, const double *in, int n_in, double
             break;
         }
         case 3: {
-            if (f->n_hijos < 1) break;
+            if (f->n_hijos < 1 || !f->hijos || !f->limites || !f->codifica_hijos) break;
             int k = 0;
             while (k < f->n_hijos - 1 && x[0] >= f->limites[k]) k++;
             double inf = k == 0 ? f->dominio[0] : f->limites[k - 1];
@@ -7239,27 +7308,69 @@ static uint8_t *flujo_guardar(SombraPdf *sp, const PdfObj *obj, size_t *n) {
 }
 
 #define FUNCION_PROFUNDIDAD 16
+#define FUNCION_NODOS_MAX 2048
+#define FUNCION_HIJOS_MAX 1024
 
 static FuncionPdf *funcion_pdf(PdfDoc *doc, const PdfObj *obj, SombraPdf *sp,
                                int profundidad);
 
-// Prepara una función PDF. Devuelve NULL solo si no hay nada que preparar.
+// Prepara una función PDF (con memoización de DAG). Devuelve NULL si no se puede.
 static FuncionPdf *funcion_pdf(PdfDoc *doc, const PdfObj *obj, SombraPdf *sp,
                                int profundidad) {
     if (!obj || profundidad > FUNCION_PROFUNDIDAD) return NULL;
     const PdfObj *o = pdf_resolver(doc, obj);
     if (!o) return NULL;
+    for (FuncionPdf *prev = sp->funciones; prev; prev = prev->siguiente) {
+        if (prev->obj == o) return prev->cargando ? NULL : prev;
+    }
+    if (sp->n_funciones >= FUNCION_NODOS_MAX) return NULL;
     if (pdf_tipo(o) == PDF_ARRAY) {
-        if (pdf_array_len(o) < 1) return NULL;
-        return funcion_pdf(doc, pdf_array_get(o, 0), sp, profundidad + 1);
+        int m = pdf_array_len(o);
+        if (m < 1) return NULL;
+        if (m > FUNCION_MAX_DIM) m = FUNCION_MAX_DIM;
+        FuncionPdf *f = a_calloc(1, sizeof *f);
+        if (!f) return NULL;
+        f->obj = o;
+        f->cargando = 1;
+        f->tipo = 5;
+        f->siguiente = sp->funciones;
+        sp->funciones = f;
+        sp->n_funciones++;
+        f->hijos = a_calloc((size_t)m, sizeof *f->hijos);
+        if (!f->hijos) {
+            f->cargando = 0;
+            return NULL;
+        }
+        f->cap_hijos = m;
+        f->n_hijos = m;
+        f->n_salida = m;
+        f->n_entrada = 1;
+        for (int i = 0; i < FUNCION_MAX_DIM; i++) {
+            f->dominio[2 * i] = 0;
+            f->dominio[2 * i + 1] = 1;
+        }
+        int hay_ent = 0;
+        for (int i = 0; i < m; i++) {
+            f->hijos[i] = funcion_pdf(doc, pdf_array_get(o, i), sp, profundidad + 1);
+            if (!hay_ent && f->hijos[i]) {
+                f->n_entrada = f->hijos[i]->n_entrada;
+                memcpy(f->dominio, f->hijos[i]->dominio, sizeof f->dominio);
+                hay_ent = 1;
+            }
+        }
+        f->cargando = 0;
+        return hay_ent ? f : NULL;
     }
     FuncionPdf *f = a_calloc(1, sizeof *f);
     if (!f) return NULL;
+    f->obj = o;
+    f->cargando = 1;
     // /FunctionType viene del PDF: se acota en doble antes del cast a int.
     double tipo_f = num_clave(o, "FunctionType", -1);
     f->tipo = (tipo_f >= 0 && tipo_f <= 4) ? (int)tipo_f : -1;
     f->siguiente = sp->funciones;
     sp->funciones = f;
+    sp->n_funciones++;
 
     for (int i = 0; i < FUNCION_MAX_DIM; i++) {
         f->dominio[2 * i] = 0;
@@ -7323,17 +7434,27 @@ static FuncionPdf *funcion_pdf(PdfDoc *doc, const PdfObj *obj, SombraPdf *sp,
             f->n_entrada = 1;  // ISO 32000-1 §7.10.4: siempre 1 entrada
             const PdfObj *fs = pdf_dict_get(o, "Functions");
             int n = pdf_array_len(fs);
-            if (n > FUNCION_MAX_DIM) n = FUNCION_MAX_DIM;
-            for (int i = 0; i < n; i++)
-                f->hijos[i] = funcion_pdf(doc, pdf_array_get(fs, i), sp, profundidad + 1);
-            f->n_hijos = n;
-            for (int i = 0; i < FUNCION_MAX_DIM; i++) {
-                f->codifica_hijos[2 * i] = 0;
-                f->codifica_hijos[2 * i + 1] = 1;
+            if (n > FUNCION_HIJOS_MAX) n = FUNCION_HIJOS_MAX;
+            if (n > 0) {
+                f->hijos = a_calloc((size_t)n, sizeof *f->hijos);
+                f->limites = a_calloc((size_t)(n > 1 ? n - 1 : 1), sizeof *f->limites);
+                f->codifica_hijos = a_calloc((size_t)n * 2u, sizeof *f->codifica_hijos);
+                if (!f->hijos || !f->limites || !f->codifica_hijos) {
+                    n = 0;
+                } else {
+                    f->cap_hijos = n;
+                    for (int i = 0; i < n; i++) {
+                        f->codifica_hijos[2 * i] = 0;
+                        f->codifica_hijos[2 * i + 1] = 1;
+                    }
+                    for (int i = 0; i < n; i++)
+                        f->hijos[i] = funcion_pdf(doc, pdf_array_get(fs, i), sp, profundidad + 1);
+                    if (n > 1) lee_nums(pdf_dict_get(o, "Bounds"), f->limites, n - 1);
+                    lee_nums(pdf_dict_get(o, "Encode"), f->codifica_hijos, 2 * n);
+                }
             }
-            lee_nums(pdf_dict_get(o, "Bounds"), f->limites, FUNCION_MAX_DIM - 1);
-            lee_nums(pdf_dict_get(o, "Encode"), f->codifica_hijos, 2 * FUNCION_MAX_DIM);
-            f->n_salida = f->hijos[0] ? f->hijos[0]->n_salida : 1;
+            f->n_hijos = n;
+            f->n_salida = (n > 0 && f->hijos && f->hijos[0]) ? f->hijos[0]->n_salida : 1;
             break;
         }
         case 4: {
@@ -7352,6 +7473,7 @@ static FuncionPdf *funcion_pdf(PdfDoc *doc, const PdfObj *obj, SombraPdf *sp,
         default:
             break;
     }
+    f->cargando = 0;
     return f;
 }
 
@@ -7360,6 +7482,9 @@ static void sombra_pdf_libre(SombraPdf *sp) {
     while (f) {
         FuncionPdf *siguiente = f->siguiente;
         if (f->jit) jit_libre(f->jit);
+        free(f->hijos);
+        free(f->limites);
+        free(f->codifica_hijos);
         free(f);
         f = siguiente;
     }
@@ -8761,6 +8886,12 @@ static int subcamino_es_rect_alineado(const Segmento *seg, size_t n, Matriz m,
         if (a.y > maxy) maxy = a.y;
     }
     if (!(maxx > minx && maxy > miny)) return 0;
+    double area2 = (p[1].x - p[0].x) * (p[2].y - p[0].y) -
+                   (p[1].y - p[0].y) * (p[2].x - p[0].x) +
+                   (p[2].x - p[0].x) * (p[3].y - p[0].y) -
+                   (p[2].y - p[0].y) * (p[3].x - p[0].x);
+    double rect2 = 2.0 * (maxx - minx) * (maxy - miny);
+    if (!(fabs(area2) >= rect2 * (1.0 - 1e-4))) return 0;
     if (out) *out = (Rect){minx, miny, maxx, maxy};
     return 1;
 }
