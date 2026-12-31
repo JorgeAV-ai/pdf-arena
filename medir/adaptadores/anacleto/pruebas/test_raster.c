@@ -658,23 +658,93 @@ static void prueba_extremos(void) {
     lienzo_libre(redondo);
 }
 
-// Subcamino de longitud cero: el extremo decide si se dibuja un disco, un
-// cuadrado o nada.
+// ISO 32000-1 §8.5.3.1: un `m S` suelto no pinta nada. Un `m h S` o un
+// `m x y l S` de longitud cero sí es un subcamino degenerado (§8.4.3.3).
 static void prueba_extremo_punto(void) {
     Escena e = escena_u8(32, 32);
     pintor_grosor(e.p, 8);
     ruta_mover(e.r, 16, 16);
     pintor_extremo(e.p, EXTREMO_RECTO);
     pintor_trazar(e.p, e.r);
-    comprueba(suma_alfa(e.l) == 0, "punto: el extremo recto no dibuja nada");
+    comprueba(suma_alfa(e.l) == 0, "punto: m S con extremo recto no dibuja nada");
     pintor_extremo(e.p, EXTREMO_REDONDO);
     pintor_trazar(e.p, e.r);
-    espera_alfa(e.l, 16, 16, 255, 0, "punto: el extremo redondo dibuja un disco");
-    espera_alfa(e.l, 12, 12, 0, 0, "punto: la esquina del disco queda fuera");
+    comprueba(suma_alfa(e.l) == 0, "punto: m S con extremo redondo no dibuja nada");
+    pintor_extremo(e.p, EXTREMO_CUADRADO);
+    pintor_trazar(e.p, e.r);
+    comprueba(suma_alfa(e.l) == 0, "punto: m S con extremo cuadrado no pinta nada");
+
+    ruta_reiniciar(e.r);
+    ruta_mover(e.r, 16, 16);
+    ruta_cerrar(e.r);
+    pintor_extremo(e.p, EXTREMO_REDONDO);
+    pintor_trazar(e.p, e.r);
+    espera_alfa(e.l, 16, 16, 255, 0, "punto: m h S redondo dibuja un disco");
+    espera_alfa(e.l, 12, 12, 0, 0, "punto: la esquina del disco de m h queda fuera");
+    lienzo_borrar(e.l);
+    pintor_extremo(e.p, EXTREMO_RECTO);
+    pintor_trazar(e.p, e.r);
+    comprueba(suma_alfa(e.l) == 0, "punto: m h S recto no pinta nada");
     lienzo_borrar(e.l);
     pintor_extremo(e.p, EXTREMO_CUADRADO);
     pintor_trazar(e.p, e.r);
-    comprueba(suma_alfa(e.l) == 0, "punto: el extremo cuadrado no pinta nada (ISO 8.4.3.3)");
+    comprueba(suma_alfa(e.l) == 0, "punto: m h S cuadrado no pinta nada (ISO 8.4.3.3)");
+
+    lienzo_borrar(e.l);
+    ruta_reiniciar(e.r);
+    ruta_mover(e.r, 16, 16);
+    ruta_linea(e.r, 16, 16);
+    pintor_extremo(e.p, EXTREMO_REDONDO);
+    pintor_trazar(e.p, e.r);
+    espera_alfa(e.l, 16, 16, 255, 0, "punto: m x y l S redondo dibuja un disco");
+    lienzo_borrar(e.l);
+    pintor_extremo(e.p, EXTREMO_RECTO);
+    pintor_trazar(e.p, e.r);
+    comprueba(suma_alfa(e.l) == 0, "punto: m x y l S recto no pinta nada");
+    escena_libre(e);
+}
+
+// Polígono de área nula: no se rellena la caja que lo encierra.
+static void prueba_poligono_plano(void) {
+    Escena e = escena_u8(16, 16);
+    ruta_mover(e.r, 0, 0);
+    ruta_linea(e.r, 16, 0);
+    ruta_linea(e.r, 0, 0);
+    ruta_linea(e.r, 0, 16);
+    pintor_rellenar(e.p, e.r, REGLA_NO_NULA);
+    comprueba(suma_alfa(e.l) == 0, "polígono plano: no nula no pinta la caja");
+    lienzo_borrar(e.l);
+    pintor_rellenar(e.p, e.r, REGLA_PAR_IMPAR);
+    comprueba(suma_alfa(e.l) == 0, "polígono plano: par-impar no pinta la caja");
+    escena_libre(e);
+}
+
+// Mil triángulos finos pegados: el atajo de agujas no puede dejar costuras.
+static void prueba_triangulos_pegados(void) {
+    enum { N = 1000, ANCHO = 128, ALTO = 48 };
+    Escena e = escena_u8(ANCHO, ALTO);
+    for (int i = 0; i < N; i++) {
+        double x = 10.0 + i * 0.1;
+        if (i % 2 == 0) {
+            ruta_mover(e.r, x - 0.1, 8);
+            ruta_linea(e.r, x + 0.1, 8);
+            ruta_linea(e.r, x, 40);
+        } else {
+            ruta_mover(e.r, x - 0.1, 40);
+            ruta_linea(e.r, x, 8);
+            ruta_linea(e.r, x + 0.1, 40);
+        }
+        ruta_cerrar(e.r);
+    }
+    pintor_rellenar(e.p, e.r, REGLA_NO_NULA);
+    espera_alfa(e.l, 20, 24, 255, 0, "triángulos pegados: el interior está lleno");
+    espera_alfa(e.l, 60, 24, 255, 0, "triángulos pegados: no hay rendija en el centro");
+    espera_alfa(e.l, 100, 24, 255, 0, "triángulos pegados: el final de la tira está lleno");
+    espera_alfa(e.l, 4, 24, 0, 0, "triángulos pegados: fuera a la izquierda");
+    long llenos = 0;
+    for (int x = 12; x < 108; x++)
+        if (pixel(e.l, x, 24)[3] >= 250) llenos++;
+    comprueba(llenos >= 90, "triángulos pegados: la fila media no tiene huecos");
     escena_libre(e);
 }
 
@@ -880,6 +950,47 @@ static void prueba_guion_subpixel(void) {
     long ideal = area * 255 / 2;
     comprueba(labs(suma_alfa(e.l) - ideal) <= area * 3,
               "guion subpíxel: el tono medio es la fracción encendida");
+    escena_libre(e);
+}
+
+// Fase negativa, guiones de longitud cero y patrón degenerado.
+static void prueba_guion_fase_y_nulos(void) {
+    const double patron[2] = {10, 10};
+    const double nulo[2] = {0, 8};
+    Escena e = escena_u8(64, 24);
+    pintor_grosor(e.p, 2);
+    ruta_mover(e.r, 0, 12);
+    ruta_linea(e.r, 64, 12);
+
+    pintor_guion(e.p, patron, 2, -5);
+    pintor_trazar(e.p, e.r);
+    Lienzo *fase15 = lienzo_nuevo(64, 24);
+    Pintor *p15 = pintor_nuevo(fase15);
+    pintor_grosor(p15, 2);
+    pintor_guion(p15, patron, 2, 15);
+    pintor_trazar(p15, e.r);
+    comprueba(lienzos_iguales(e.l, fase15), "guion: fase -5 equivale a fase 15");
+
+    lienzo_borrar(e.l);
+    pintor_extremo(e.p, EXTREMO_REDONDO);
+    pintor_guion(e.p, nulo, 2, 0);
+    pintor_trazar(e.p, e.r);
+    comprueba(pixel(e.l, 0, 12)[3] > 0, "guion nulo: el remate redondo pinta el punto");
+    comprueba(pixel(e.l, 8, 12)[3] > 0, "guion nulo: el siguiente punto también");
+    comprueba(pixel(e.l, 4, 12)[3] == 0, "guion nulo: el hueco queda vacío");
+
+    lienzo_borrar(e.l);
+    pintor_extremo(e.p, EXTREMO_RECTO);
+    pintor_trazar(e.p, e.r);
+    comprueba(suma_alfa(e.l) == 0, "guion nulo: el remate plano no pinta nada");
+
+    lienzo_borrar(e.l);
+    pintor_extremo(e.p, EXTREMO_CUADRADO);
+    pintor_trazar(e.p, e.r);
+    comprueba(pixel(e.l, 0, 12)[3] > 0, "guion nulo: el remate cuadrado pinta el cuadrado");
+
+    pintor_libre(p15);
+    lienzo_libre(fase15);
     escena_libre(e);
 }
 
@@ -2013,6 +2124,8 @@ int main(void) {
     prueba_rect_exacto();
     prueba_rect_parcial();
     prueba_rect_degenerado();
+    prueba_poligono_plano();
+    prueba_triangulos_pegados();
     prueba_recorte();
     prueba_pila_recorte();
     prueba_mascara_recorte();
@@ -2032,6 +2145,7 @@ int main(void) {
     prueba_guiones();
     prueba_escala_guion();
     prueba_guion_subpixel();
+    prueba_guion_fase_y_nulos();
     prueba_matrices();
     prueba_coordenadas_enormes();
     prueba_ruta_muchos_puntos();

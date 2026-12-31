@@ -2546,6 +2546,39 @@ static int agujas_construir(const Ruta *r, Matriz m, Aguja **out, int *out_n) {
         vista++;
     }
     if (vista != ntri) return -1;
+    // Un teselado de triángulos pegados comparte aristas: el modelo 1-exp de
+    // las agujas deja costuras y un tono a ~63 %. Si muchos pares consecutivos
+    // comparten dos vértices, no son agujas sueltas y manda el relleno exacto.
+    if (ntri >= 2) {
+        int pares = 0, pegados = 0;
+        int k_tes = 0;
+        Punto prev[3], cur[3];
+        int tiene_prev = 0;
+        for (int i = 0; i < r->n; ) {
+            int paso = tri_subcamino(r, i, &k_tes, m, cur);
+            if (!paso) break;
+            i += paso;
+            if (tiene_prev) {
+                int comunes = 0;
+                for (int a = 0; a < 3; a++) {
+                    for (int b = 0; b < 3; b++) {
+                        if (fabs(prev[a].x - cur[b].x) <= 1e-6 &&
+                            fabs(prev[a].y - cur[b].y) <= 1e-6) {
+                            comunes++;
+                            break;
+                        }
+                    }
+                }
+                pares++;
+                if (comunes >= 2) pegados++;
+            }
+            prev[0] = cur[0];
+            prev[1] = cur[1];
+            prev[2] = cur[2];
+            tiene_prev = 1;
+        }
+        if (pares > 0 && pegados * 2 >= pares) return -1;
+    }
     while (prox_s <= n_h) {
         seg_cmd[prox_s] = r->n;
         seg_tri[prox_s] = ntri;
@@ -4300,6 +4333,7 @@ typedef struct {
     Punto inicio, actual;
     Punto dir_ant, dir_ini;
     int hay_dir;
+    int hay_tramo;  // hubo l/c/v/y/h, aunque el segmento midiera cero
     int en_curso;
 } Trazador;
 
@@ -4462,10 +4496,39 @@ static void tz_punto(Trazador *t, Punto p) {
     }
 }
 
+// ISO 32000-1 §8.4.3.6: un guion de longitud cero sí pinta con remate
+// cuadrado (un cuadrado del grosor, alineado con la tangente). El plano no.
+static void tz_guion_nulo(Trazador *t, Punto p, Punto d) {
+    double h = t->mitad;
+    if (!(h > 0) || !isfinite(h) || !isfinite(p.x) || !isfinite(p.y)) return;
+    if (t->extremo == EXTREMO_REDONDO) {
+        tz_arco(t, p, pto(p.x + h, p.y), h, 2 * PI);
+        return;
+    }
+    if (t->extremo != EXTREMO_CUADRADO) return;
+    double l = pto_largo(d);
+    if (!(l > 0) || !isfinite(l)) {
+        d = pto(1.0, 0.0);
+    } else {
+        d = pto_escala(d, 1.0 / l);
+    }
+    Punto n = pto_perp(d);
+    Punto p0 = pto_suma(pto_suma(p, pto_escala(n, h)), pto_escala(d, h));
+    Punto p1 = pto_suma(pto_suma(p, pto_escala(n, -h)), pto_escala(d, h));
+    Punto p2 = pto_suma(pto_suma(p, pto_escala(n, -h)), pto_escala(d, -h));
+    Punto p3 = pto_suma(pto_suma(p, pto_escala(n, h)), pto_escala(d, -h));
+    ruta_mover(t->contorno, p0.x, p0.y);
+    ruta_linea(t->contorno, p1.x, p1.y);
+    ruta_linea(t->contorno, p2.x, p2.y);
+    ruta_linea(t->contorno, p3.x, p3.y);
+    ruta_cerrar(t->contorno);
+}
+
 static void tz_empieza(Trazador *t, Punto p) {
     t->inicio = p;
     t->actual = p;
     t->hay_dir = 0;
+    t->hay_tramo = 0;
     t->en_curso = 1;
 }
 
@@ -4473,7 +4536,13 @@ static void tz_linea(Trazador *t, Punto p) {
     Punto a = t->actual;
     Punto delta = pto(p.x - a.x, p.y - a.y);
     double l = pto_largo(delta);
-    if (l < 1e-12) return;
+    // Un `l` al mismo punto es un segmento de longitud cero: cuenta como
+    // tramo (ISO §8.5.3.1 / §8.4.3.3), aunque no aporte dirección.
+    t->hay_tramo = 1;
+    if (l < 1e-12) {
+        t->actual = p;
+        return;
+    }
     Punto d = pto_escala(delta, 1.0 / l);
     tz_union(t, a, d);
     tz_cuadro(t, a, p, d);
@@ -4496,22 +4565,27 @@ static void tz_cierra(Trazador *t) {
         }
         tz_union(t, t->inicio, t->dir_ini);
     } else {
+        // `m h`: subcamino cerrado de longitud cero. ISO §8.4.3.3.
         tz_punto(t, t->inicio);
     }
     t->en_curso = 0;
     t->hay_dir = 0;
+    t->hay_tramo = 0;
 }
 
 static void tz_termina(Trazador *t) {
     if (!t->en_curso) return;
     if (!t->hay_dir) {
-        tz_punto(t, t->inicio);
+        // Solo `m S` no pinta nada, ni con remate redondo. Un `l` de longitud
+        // cero sí es un subcamino degenerado y el remate redondo dibuja el disco.
+        if (t->hay_tramo) tz_punto(t, t->inicio);
     } else {
         tz_extremo(t, t->inicio, pto(-t->dir_ini.x, -t->dir_ini.y));
         tz_extremo(t, t->actual, t->dir_ant);
     }
     t->en_curso = 0;
     t->hay_dir = 0;
+    t->hay_tramo = 0;
 }
 
 typedef struct {
@@ -4552,6 +4626,7 @@ typedef struct {
     Matriz m_dev;
     Rect clip_bbox;
     int hay_clip_bbox;
+    double dir_x, dir_y;
     Presupuesto *presupuesto;
 } ReceptorGuion;
 
@@ -4606,26 +4681,49 @@ static void rg_cierra(ReceptorGuion *g) {
     g->npts = 0;
 }
 
-// Salta al siguiente tramo no vacío del patrón.
+// Pasa al siguiente tramo del patrón. Los ceros se conservan: un guion o un
+// hueco de longitud 0 es un tramo de verdad (ISO 32000-1 §8.4.3.6).
 static void rg_avanza(ReceptorGuion *g) {
-    for (int k = 0; k <= g->n; k++) {
-        g->indice = (g->indice + 1) % g->n;
-        g->encendido = !g->encendido;
-        g->resto = g->patron[g->indice];
-        if (g->resto > 1e-12) return;
+    if (g->n <= 0) {
+        g->resto = 0;
+        return;
     }
-    g->resto = 1e-12;
+    g->indice = (g->indice + 1) % g->n;
+    g->encendido = !g->encendido;
+    g->resto = g->patron[g->indice];
+    if (!isfinite(g->resto) || g->resto < 0.0) g->resto = 0.0;
+}
+
+static void rg_guion_nulo(ReceptorGuion *g, Punto p) {
+    rg_cierra(g);
+    tz_guion_nulo(&g->tz, p, pto(g->dir_x, g->dir_y));
+}
+
+// Consume los tramos de longitud cero en el punto p. pintar=1 emite el punto
+// de un guion nulo; pintar=0 solo avanza (salto de fase o de recorte).
+static void rg_ceros(ReceptorGuion *g, Punto p, int pintar) {
+    int guarda = 0;
+    int tope = g->n > 0 ? g->n * 2 + 2 : 2;
+    while (g->resto <= 0.0 && guarda++ < tope) {
+        if (pintar && g->encendido) rg_guion_nulo(g, p);
+        rg_avanza(g);
+    }
 }
 
 // Avanza el estado del patrón una distancia arbitraria en O(1) usando fmod.
 static void rg_salta(ReceptorGuion *g, double dist) {
-    if (!(dist > 0) || !isfinite(dist) || !(g->total > 1e-9) || !isfinite(g->total)) return;
+    if (!(dist > 0) || !isfinite(dist) || !(g->total > 0.0) || !isfinite(g->total)) return;
     double f = fmod(dist, g->total);
     if (f < 0) f += g->total;
     if (!isfinite(f)) return;
     int guarda = 0;
-    int max_pasos = g->n * 2 + 4;
-    while (f > 1e-12 && guarda++ < max_pasos) {
+    int max_pasos = g->n * 4 + 8;
+    while (guarda++ < max_pasos) {
+        if (!(f > 1e-12)) break;
+        if (g->resto <= 0.0) {
+            rg_avanza(g);
+            continue;
+        }
         if (f >= g->resto - 1e-12) {
             f -= g->resto;
             if (f < 0) f = 0;
@@ -4635,24 +4733,31 @@ static void rg_salta(ReceptorGuion *g, double dist) {
             f = 0;
         }
     }
-    if (g->resto <= 1e-12) rg_avanza(g);
 }
 
 static void rg_reinicia(ReceptorGuion *g) {
     g->indice = 0;
     g->encendido = 1;
-    g->resto = g->patron[0];
-    if (!(g->total > 1e-9) || !isfinite(g->total)) return;
-    if (isfinite(g->fase) && g->fase > 0) rg_salta(g, g->fase);
-    if (g->resto <= 1e-12) rg_avanza(g);
+    g->resto = (g->n > 0) ? g->patron[0] : 0.0;
+    if (!isfinite(g->resto) || g->resto < 0.0) g->resto = 0.0;
+    if (!(g->total > 0.0) || !isfinite(g->total)) return;
+    if (isfinite(g->fase) && g->fase != 0.0) rg_salta(g, g->fase);
 }
 
 static void rg_tramo(ReceptorGuion *g, Punto a, Punto b) {
-    if (!(g->total > 1e-9) || !isfinite(g->total)) return;
+    if (!(g->total > 0.0) || !isfinite(g->total)) return;
     double dx = b.x - a.x, dy = b.y - a.y;
     double l = hypot(dx, dy);
-    if (!(l > 0) || !isfinite(l)) return;
+    if (!isfinite(l)) return;
+    if (!(l > 0)) {
+        g->dir_x = 1.0;
+        g->dir_y = 0.0;
+        rg_ceros(g, a, 1);
+        return;
+    }
     double ux = dx / l, uy = dy / l;
+    g->dir_x = ux;
+    g->dir_y = uy;
     double t0 = 0.0, t1 = 1.0;
     if (g->hay_clip_bbox) {
         Punto da = matriz_aplica(g->m_dev, a);
@@ -4672,9 +4777,15 @@ static void rg_tramo(ReceptorGuion *g, Punto a, Punto b) {
         rg_cierra(g);
         rg_salta(g, s0);
     }
+    rg_ceros(g, pto(a.x + ux * s0, a.y + uy * s0), 1);
     double t = s0;
     int guarda = 0;
     while (t < s1 && guarda++ < 1000000) {
+        if (g->resto <= 0.0) {
+            rg_ceros(g, pto(a.x + ux * t, a.y + uy * t), 1);
+            if (g->resto <= 0.0) break;
+            continue;
+        }
         double paso = s1 - t;
         if (paso > g->resto) paso = g->resto;
         if (g->encendido) {
@@ -4684,6 +4795,7 @@ static void rg_tramo(ReceptorGuion *g, Punto a, Punto b) {
         t += paso;
         g->resto -= paso;
         if (g->resto <= 1e-12) {
+            g->resto = 0.0;
             if (g->encendido) rg_cierra(g);
             rg_avanza(g);
         }
@@ -4692,6 +4804,7 @@ static void rg_tramo(ReceptorGuion *g, Punto a, Punto b) {
             break;
         }
     }
+    rg_ceros(g, pto(a.x + ux * s1, a.y + uy * s1), 1);
     if (recortado && t1 < 1.0) {
         rg_cierra(g);
         g->indice = idx0;
@@ -4981,15 +5094,18 @@ void pintor_guion(Pintor *p, const double *patron, int n, double fase) {
     double *copia_u = copia + m;
     for (int i = 0; i < m; i++) {
         double vu = patron[i % n];
+        if (!isfinite(vu) || vu < 0.0) vu = 0.0;
         double vs = vu * escala;
-        copia[i] = vs > 1e-9 ? vs : 1e-9;
-        copia_u[i] = vu > 1e-9 ? vu : 1e-9;
+        if (!isfinite(vs) || vs < 0.0) vs = 0.0;
+        // El cero se conserva: un guion de longitud 0 no es un 1e-9.
+        copia[i] = vs;
+        copia_u[i] = vu;
     }
     p->guion = copia;
     p->guion_u = copia_u;
     p->n_guion = m;
-    p->fase = fase * escala;
-    p->fase_u = fase;
+    p->fase = isfinite(fase) ? fase * escala : 0.0;
+    p->fase_u = isfinite(fase) ? fase : 0.0;
 }
 
 void pintor_sin_guion(Pintor *p) {
@@ -5004,8 +5120,23 @@ void pintor_sin_guion(Pintor *p) {
 
 static double guion_total(const Pintor *p) {
     double t = 0;
-    for (int i = 0; i < p->n_guion; i++) t += p->guion[i];
+    for (int i = 0; i < p->n_guion; i++) {
+        double v = p->guion[i];
+        if (!isfinite(v) || v < 0.0) return 0.0;
+        t += v;
+        if (!isfinite(t)) return 0.0;
+    }
     return t;
+}
+
+// Fase reducida al periodo ya duplicado. Periodo no positivo o no finito: 0.
+static double guion_fase_mod(double fase, double periodo) {
+    if (!(periodo > 0.0) || !isfinite(periodo) || !isfinite(fase)) return 0.0;
+    double f = fmod(fase, periodo);
+    if (!isfinite(f)) return 0.0;
+    if (f < 0.0) f += periodo;
+    if (f >= periodo) f = 0.0;
+    return f;
 }
 
 void pintor_rellenar(Pintor *p, const Ruta *r, ReglaRelleno regla) {
@@ -5585,7 +5716,11 @@ void pintor_trazar_rango(Pintor *p, const Ruta *r, int y0, int y1) {
     double mitad = ancho / 2;
     if (mitad <= 0) return;
     double periodo = p->n_guion > 0 ? guion_total(p) : 0;
-    int con_guion = p->n_guion > 0 && periodo > 0;
+    int con_guion = p->n_guion > 0 && periodo > 0 && isfinite(periodo);
+    // Patrón de periodo nulo: no hay trazo que recorrer.
+    if (p->n_guion > 0 && !con_guion) {
+        return;
+    }
     if (!deforme && con_guion && periodo < 0.5) {
         double encendido = 0;
         int tramos = 0;
@@ -5681,15 +5816,13 @@ void pintor_trazar_rango(Pintor *p, const Ruta *r, int y0, int y1) {
             g.patron = p->guion_u;
             g.n = p->n_guion;
             g.total = total_u;
-            g.fase = (total_u > 1e-9 && isfinite(total_u)) ? fmod(p->fase_u, total_u) : 0;
+            g.fase = guion_fase_mod(p->fase_u, total_u);
         } else {
             g.patron = p->guion;
             g.n = p->n_guion;
             g.total = periodo;
-            g.fase = (periodo > 1e-9 && isfinite(periodo)) ? fmod(p->fase, periodo) : 0;
+            g.fase = guion_fase_mod(p->fase, periodo);
         }
-        if (!isfinite(g.fase)) g.fase = 0;
-        else if (g.fase < 0) g.fase += g.total;
 
         // Caja de recorte en espacio de dispositivo expandida por la holgura
         // máxima del trazo, para no trocear en guiones tramos lejanos.
