@@ -26,6 +26,11 @@ CMap *cmap_identidad_1byte(int wmode);
 
 void cmap_libre(CMap *cm);
 
+// Asigna un CMap padre (/UseCMap) para heredar espacios de códigos, mapeos
+// cid/notdef y bf cuando `cm` no los define. `padre` se toma prestado y debe
+// seguir vivo hasta cmap_libre(cm). Ignora ciclos.
+void cmap_establecer_padre(CMap *cm, const CMap *padre);
+
 // Modo de escritura: 0 = horizontal, 1 = vertical (0 si cm es NULL).
 int cmap_wmode(const CMap *cm);
 
