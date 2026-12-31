@@ -1319,6 +1319,267 @@ static void prueba_pool_no_aislado_limpio_v070(void) {
     if (lz) lienzo_libre(lz);
 }
 
+static Lienzo *ejecutar_pdf_mem(const Buf *b, int w, int h) {
+    char ruta[4096];
+    if (escribe_temporal(b, ruta, sizeof ruta) != 0) return NULL;
+    PdfDoc *doc = NULL;
+    AEstado e = pdf_abrir(ruta, &doc);
+    unlink(ruta);
+    if (e != A_OK || !doc) return NULL;
+    PdfPagina *pag = pdf_pagina(doc, 1);
+    Lienzo *lz = pag ? lienzo_nuevo(w, h) : NULL;
+    Dispositivo *disp = lz ? dispositivo_nuevo(lz, NULL) : NULL;
+    if (pag && lz && disp) {
+        dispositivo_documento(disp, doc);
+        dispositivo_matriz(disp, (Matriz){1, 0, 0, -1, 0, (double)h});
+        e = contenido_ejecutar(doc, pag, disp, disp);
+        COMPROBAR(e == A_OK, "pdf_mem: contenido_ejecutar (%d)", (int)e);
+    }
+    if (disp) dispositivo_libre(disp);
+    if (pag) pdf_pagina_libre(pag);
+    pdf_cerrar(doc);
+    return lz;
+}
+
+static void cerrar_pdf_buf(Buf *b, const size_t *off, int n_obj) {
+    size_t inicio = b->n;
+    b_printf(b, "xref\n0 %d\n0000000000 65535 f \n", n_obj + 1);
+    for (int i = 1; i <= n_obj; i++) b_printf(b, "%010zu 00000 n \n", off[i]);
+    b_printf(b, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%zu\n%%%%EOF\n",
+             n_obj + 1, inicio);
+}
+
+static void prueba_regresiones_v080(void) {
+    // 1. mascara_vacia: una /SMask /Luminosity vacía debe ocultar todo.
+    {
+        Buf b = {0};
+        size_t off[7] = {0};
+        const char cont[] = "0 0 1 rg 0 0 40 40 re f /M gs 1 0 0 rg 0 0 40 40 re f";
+        b_texto(&b, "%PDF-1.4\n");
+        off[1] = b.n; b_texto(&b, "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+        off[2] = b.n; b_texto(&b, "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+        off[3] = b.n; b_texto(&b, "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 40 40] "
+                                  "/Resources << /ExtGState << /M 5 0 R >> >> /Contents 4 0 R >>\nendobj\n");
+        off[4] = b.n; b_printf(&b, "4 0 obj\n<< /Length %zu >>\nstream\n%s\nendstream\nendobj\n",
+                               sizeof cont - 1, cont);
+        off[5] = b.n; b_texto(&b, "5 0 obj\n<< /Type /ExtGState /SMask << /S /Luminosity /G 6 0 R >> >>\nendobj\n");
+        off[6] = b.n; b_texto(&b, "6 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 40 40] "
+                                  "/Group << /S /Transparency /CS /DeviceGray >> /Resources << >> "
+                                  "/Length 0 >>\nstream\n\nendstream\nendobj\n");
+        cerrar_pdf_buf(&b, off, 6);
+        Lienzo *lz = ejecutar_pdf_mem(&b, 40, 40);
+        free(b.p);
+        COMPROBAR(lz != NULL, "mascara_vacia: lienzo");
+        if (lz) {
+            const uint8_t *px = lienzo_datos_const(lz) + (size_t)(20 * lienzo_paso(lz) + 20 * 4);
+            COMPROBAR(px[0] < 5 && px[2] > 250, "mascara_vacia: pixel=(%u,%u,%u)", px[0], px[1], px[2]);
+            lienzo_libre(lz);
+        }
+    }
+
+    // 2. forms_cuarenta: 40 Forms anidados con /Group no deben cortarse en 32.
+    {
+        Buf b = {0};
+        size_t off[46] = {0};
+        const char cont[] = "0 0 1 rg 0 0 40 40 re f /F Do";
+        b_texto(&b, "%PDF-1.4\n");
+        off[1] = b.n; b_texto(&b, "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+        off[2] = b.n; b_texto(&b, "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+        off[3] = b.n; b_texto(&b, "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 40 40] "
+                                  "/Resources << /XObject << /F 5 0 R >> >> /Contents 4 0 R >>\nendobj\n");
+        off[4] = b.n; b_printf(&b, "4 0 obj\n<< /Length %zu >>\nstream\n%s\nendstream\nendobj\n",
+                               sizeof cont - 1, cont);
+        for (int i = 0; i < 39; i++) {
+            const char f[] = "/F Do";
+            off[5 + i] = b.n;
+            b_printf(&b, "%d 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 40 40] "
+                         "/Group << /S /Transparency /I true >> "
+                         "/Resources << /XObject << /F %d 0 R >> >> "
+                         "/Length %zu >>\nstream\n%s\nendstream\nendobj\n",
+                     5 + i, 6 + i, sizeof f - 1, f);
+        }
+        {
+            const char leaf[] = "1 0 0 rg 0 0 40 40 re f";
+            off[44] = b.n;
+            b_printf(&b, "44 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 40 40] "
+                         "/Group << /S /Transparency /I true >> /Resources << >> "
+                         "/Length %zu >>\nstream\n%s\nendstream\nendobj\n",
+                     sizeof leaf - 1, leaf);
+        }
+        cerrar_pdf_buf(&b, off, 44);
+        Lienzo *lz = ejecutar_pdf_mem(&b, 40, 40);
+        free(b.p);
+        COMPROBAR(lz != NULL, "forms_cuarenta: lienzo");
+        if (lz) {
+            const uint8_t *px = lienzo_datos_const(lz) + (size_t)(20 * lienzo_paso(lz) + 20 * 4);
+            COMPROBAR(px[0] > 250 && px[2] < 5, "forms_cuarenta: pixel=(%u,%u,%u)", px[0], px[1], px[2]);
+            lienzo_libre(lz);
+        }
+    }
+
+    // 3. knockout_mosaico: un mosaico translúcido en un grupo knockout expulsa
+    //    lo pintado debajo y se mezcla con B_0.
+    {
+        Buf b = {0};
+        size_t off[7] = {0};
+        const char cont[] = "0 0 1 rg 0 0 40 40 re f /K Do";
+        const char ko[] = "0 1 0 rg 0 0 40 40 re f /Pattern cs /P scn 0 0 40 40 re f";
+        const char pat[] = "/A gs 1 0 0 rg 0 0 4 4 re f";
+        b_texto(&b, "%PDF-1.4\n");
+        off[1] = b.n; b_texto(&b, "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+        off[2] = b.n; b_texto(&b, "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+        off[3] = b.n; b_texto(&b, "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 40 40] "
+                                  "/Resources << /XObject << /K 5 0 R >> >> /Contents 4 0 R >>\nendobj\n");
+        off[4] = b.n; b_printf(&b, "4 0 obj\n<< /Length %zu >>\nstream\n%s\nendstream\nendobj\n",
+                               sizeof cont - 1, cont);
+        off[5] = b.n; b_printf(&b, "5 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 40 40] "
+                                   "/Group << /S /Transparency /I false /K true >> "
+                                   "/Resources << /Pattern << /P 6 0 R >> >> "
+                                   "/Length %zu >>\nstream\n%s\nendstream\nendobj\n",
+                               sizeof ko - 1, ko);
+        off[6] = b.n; b_printf(&b, "6 0 obj\n<< /Type /Pattern /PatternType 1 /PaintType 1 "
+                                   "/TilingType 1 /BBox [0 0 4 4] /XStep 4 /YStep 4 "
+                                   "/Resources << /ExtGState << /A << /ca 0.5 >> >> >> "
+                                   "/Length %zu >>\nstream\n%s\nendstream\nendobj\n",
+                               sizeof pat - 1, pat);
+        cerrar_pdf_buf(&b, off, 6);
+        Lienzo *lz = ejecutar_pdf_mem(&b, 40, 40);
+        free(b.p);
+        COMPROBAR(lz != NULL, "knockout_mosaico: lienzo");
+        if (lz) {
+            const uint8_t *px = lienzo_datos_const(lz) + (size_t)(20 * lienzo_paso(lz) + 20 * 4);
+            COMPROBAR(px[0] > 110 && px[1] < 15 && px[2] > 110,
+                      "knockout_mosaico: pixel=(%u,%u,%u) esp~(128,0,128)", px[0], px[1], px[2]);
+            lienzo_libre(lz);
+        }
+    }
+
+    // 4. borde_en_grupo: grupo knockout dentro de grupo no aislado translúcido.
+    {
+        Buf b = {0};
+        size_t off[7] = {0};
+        const char cont[] = "0 0 1 rg 0 0 40 40 re f /A gs /H Do";
+        const char fh[] = "/K Do";
+        const char fk[] = "1 0 0 rg 0 0 40 40 re f";
+        b_texto(&b, "%PDF-1.4\n");
+        off[1] = b.n; b_texto(&b, "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+        off[2] = b.n; b_texto(&b, "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+        off[3] = b.n; b_texto(&b, "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 40 40] "
+                                  "/Resources << /ExtGState << /A << /ca 0.5 >> >> "
+                                  "/XObject << /H 5 0 R >> >> /Contents 4 0 R >>\nendobj\n");
+        off[4] = b.n; b_printf(&b, "4 0 obj\n<< /Length %zu >>\nstream\n%s\nendstream\nendobj\n",
+                               sizeof cont - 1, cont);
+        off[5] = b.n; b_printf(&b, "5 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 40 40] "
+                                   "/Group << /S /Transparency /I false >> "
+                                   "/Resources << /XObject << /K 6 0 R >> >> "
+                                   "/Length %zu >>\nstream\n%s\nendstream\nendobj\n",
+                               sizeof fh - 1, fh);
+        off[6] = b.n; b_printf(&b, "6 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 40 40] "
+                                   "/Group << /S /Transparency /I false /K true >> "
+                                   "/Resources << >> /Length %zu >>\nstream\n%s\nendstream\nendobj\n",
+                               sizeof fk - 1, fk);
+        cerrar_pdf_buf(&b, off, 6);
+        Lienzo *lz = ejecutar_pdf_mem(&b, 40, 40);
+        free(b.p);
+        COMPROBAR(lz != NULL, "borde_en_grupo: lienzo");
+        if (lz) {
+            const uint8_t *px = lienzo_datos_const(lz) + (size_t)(20 * lienzo_paso(lz) + 20 * 4);
+            COMPROBAR(px[0] > 110 && px[2] > 110,
+                      "borde_en_grupo: pixel=(%u,%u,%u) esp~(128,0,128)", px[0], px[1], px[2]);
+            lienzo_libre(lz);
+        }
+    }
+
+    // 5. mosaico_estrecho: eje X subpíxel no debe colapsar las bandas en Y.
+    {
+        Buf b = {0};
+        size_t off[6] = {0};
+        const char cont[] = "0 0 1 rg 0 0 40 40 re f /Pattern cs /P scn 0 0 40 40 re f";
+        const char pat[] = "1 0 0 rg 0 1 1 1 re f";
+        b_texto(&b, "%PDF-1.4\n");
+        off[1] = b.n; b_texto(&b, "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+        off[2] = b.n; b_texto(&b, "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+        off[3] = b.n; b_texto(&b, "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 40 40] "
+                                  "/Resources << /Pattern << /P 5 0 R >> >> /Contents 4 0 R >>\nendobj\n");
+        off[4] = b.n; b_printf(&b, "4 0 obj\n<< /Length %zu >>\nstream\n%s\nendstream\nendobj\n",
+                               sizeof cont - 1, cont);
+        off[5] = b.n; b_printf(&b, "5 0 obj\n<< /Type /Pattern /PatternType 1 /PaintType 1 "
+                                   "/TilingType 1 /BBox [0 0 1 2] /XStep 1 /YStep 2 "
+                                   "/Matrix [0.001 0 0 1 0 0] /Resources << >> "
+                                   "/Length %zu >>\nstream\n%s\nendstream\nendobj\n",
+                               sizeof pat - 1, pat);
+        cerrar_pdf_buf(&b, off, 5);
+        Lienzo *lz = ejecutar_pdf_mem(&b, 40, 40);
+        free(b.p);
+        COMPROBAR(lz != NULL, "mosaico_estrecho: lienzo");
+        if (lz) {
+            int paso = lienzo_paso(lz);
+            const uint8_t *p0 = lienzo_datos_const(lz) + (size_t)(20 * paso + 20 * 4);
+            const uint8_t *p1 = lienzo_datos_const(lz) + (size_t)(21 * paso + 20 * 4);
+            COMPROBAR(abs((int)p0[0] - (int)p1[0]) > 200,
+                      "mosaico_estrecho: bandas colapsadas r0=%u r1=%u", p0[0], p1[0]);
+            lienzo_libre(lz);
+        }
+    }
+
+    // 6. patrones_dobles: cadena exponencial 2^30 debe terminar al instante.
+    {
+        Buf b = {0};
+        size_t off[36] = {0};
+        const char cont[] = "/Pattern cs /P scn 0 0 40 40 re f";
+        const char celda[] = "/Pattern cs /P scn 0 0 40 40 re f /P scn 0 0 40 40 re f";
+        const char hoja[] = "0 g 0 0 4 4 re f";
+        b_texto(&b, "%PDF-1.4\n");
+        off[1] = b.n; b_texto(&b, "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+        off[2] = b.n; b_texto(&b, "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+        off[3] = b.n; b_texto(&b, "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 40 40] "
+                                  "/Resources << /Pattern << /P 5 0 R >> >> /Contents 4 0 R >>\nendobj\n");
+        off[4] = b.n; b_printf(&b, "4 0 obj\n<< /Length %zu >>\nstream\n%s\nendstream\nendobj\n",
+                               sizeof cont - 1, cont);
+        for (int i = 0; i < 29; i++) {
+            off[5 + i] = b.n;
+            b_printf(&b, "%d 0 obj\n<< /Type /Pattern /PatternType 1 /PaintType 1 "
+                         "/TilingType 1 /BBox [0 0 40 40] /XStep 40 /YStep 40 "
+                         "/Resources << /Pattern << /P %d 0 R >> >> "
+                         "/Length %zu >>\nstream\n%s\nendstream\nendobj\n",
+                     5 + i, 6 + i, sizeof celda - 1, celda);
+        }
+        off[34] = b.n;
+        b_printf(&b, "34 0 obj\n<< /Type /Pattern /PatternType 1 /PaintType 1 "
+                     "/TilingType 1 /BBox [0 0 40 40] /XStep 40 /YStep 40 "
+                     "/Resources << >> /Length %zu >>\nstream\n%s\nendstream\nendobj\n",
+                 sizeof hoja - 1, hoja);
+        cerrar_pdf_buf(&b, off, 34);
+        Lienzo *lz = ejecutar_pdf_mem(&b, 40, 40);
+        free(b.p);
+        COMPROBAR(lz != NULL, "patrones_dobles: lienzo");
+        if (lz) lienzo_libre(lz);
+    }
+
+    // 7. trazos_anchos: fusión exacta de trazos idénticos consecutivos translúcidos.
+    {
+        Lienzo *lz = lienzo_nuevo(40, 40);
+        Dispositivo *d = lz ? dispositivo_nuevo(lz, NULL) : NULL;
+        COMPROBAR(lz != NULL && d != NULL, "trazos_anchos: crear");
+        if (lz && d) {
+            Segmento s[2] = {
+                {SEG_MOVER, {0, 0}, {0, 0}, {0, 0}},
+                {SEG_LINEA, {40, 40}, {40, 40}, {40, 40}},
+            };
+            RutaContenido r = {s, 2, 2, {0, 0, 40, 40}};
+            for (int i = 0; i < 1000; i++)
+                d->trazar(d, &r, (Color){1, 0, 0, 1}, 0.01, 30.0,
+                          EXTREMO_RECTO, UNION_MITER, 10.0, NULL, 0, 0.0, NULL);
+            dispositivo_reiniciar(d, NULL);
+            const uint8_t *px = lienzo_datos_const(lz) + (size_t)(20 * lienzo_paso(lz) + 20 * 4);
+            COMPROBAR(px[0] > 240 && px[3] > 240,
+                      "trazos_anchos: pixel=(%u,%u,%u,%u)", px[0], px[1], px[2], px[3]);
+        }
+        if (d) dispositivo_libre(d);
+        if (lz) lienzo_libre(lz);
+    }
+}
+
 int main(void) {
     prueba_conversion();
     prueba_mascara_de_grupo();
@@ -1331,6 +1592,7 @@ int main(void) {
     prueba_v070_grupos_y_guion();
     prueba_cache_textura_multipagina();
     prueba_pool_no_aislado_limpio_v070();
+    prueba_regresiones_v080();
     if (fallos) {
         fprintf(stderr, "%d fallo(s)\n", fallos);
         return 1;
