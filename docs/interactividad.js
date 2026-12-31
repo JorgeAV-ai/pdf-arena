@@ -1,6 +1,6 @@
 // Generado por medir/interactividad.py web: no editar a mano.
 window.ARENA_INTERACTIVIDAD = {
- "generado": "2026-12-31",
+ "generado": "2027-01-01",
  "maquina": "Apple M1 Pro, 32 GB",
  "repo": "https://github.com/devruso-php-caca/pdf-arena",
  "lista": "https://github.com/devruso-php-caca/pdf-arena/blob/main/medir/internet_lista.json",
@@ -176,7 +176,7 @@ window.ARENA_INTERACTIVIDAD = {
   },
   {
    "id": "anacleto",
-   "nombre": "Anacleto 0.7.0",
+   "nombre": "Anacleto 0.8.0",
    "nota": "motor propio, desde cero",
    "autor": "vgb95",
    "emoji": null
@@ -1310,28 +1310,28 @@ window.ARENA_INTERACTIVIDAD = {
    "dibujo": {}
   },
   "anacleto": {
-   "inter": 0.7584,
+   "inter": 0.7975,
    "ms": {
-    "pasar": 4.17,
-    "abrir": 9.18,
-    "ampliar": 13.64,
-    "scroll": 2.77,
-    "salto": 7.51,
-    "zoom": 12.48,
-    "gigante": 1537.56
+    "pasar": 5.13,
+    "abrir": 10.51,
+    "ampliar": 15.93,
+    "scroll": 2.76,
+    "salto": 7.47,
+    "zoom": 11.84,
+    "gigante": 1474.71
    },
    "p90": {
-    "pasar": 22.1,
-    "abrir": 60.77,
-    "ampliar": 101.57
+    "pasar": 26.59,
+    "abrir": 65.89,
+    "ampliar": 132.12
    },
    "malas": {
     "pasar": [
-     11,
+     7,
      575
     ],
     "abrir": [
-     3,
+     1,
      57
     ],
     "ampliar": [
@@ -1340,16 +1340,16 @@ window.ARENA_INTERACTIVIDAD = {
     ]
    },
    "notas": {
-    "pasar": 0.7395,
-    "abrir": 0.6915,
-    "ampliar": 0.6387,
+    "pasar": 0.7621,
+    "abrir": 0.8713,
+    "ampliar": 0.5892,
     "scroll": 1.0,
     "salto": 1.0,
     "zoom": 1.0,
-    "gigante": 0.8564
+    "gigante": 0.8703
    },
-   "abrir": 2.18,
-   "zoom1000": 7.42,
+   "abrir": 2.24,
+   "zoom1000": 7.47,
    "estados": {
     "scroll": "ok",
     "zoom": "ok",
