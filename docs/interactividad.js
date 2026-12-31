@@ -407,7 +407,7 @@ window.ARENA_INTERACTIVIDAD = {
   },
   {
    "id": "pdfcer",
-   "nombre": "pdfcer 0.208.0",
+   "nombre": "pdfcer 0.209.0",
    "nota": "motor propio en Rust (MIT), sin MuPDF ni PDFium",
    "autor": "KenM76",
    "emoji": null
@@ -2906,28 +2906,28 @@ window.ARENA_INTERACTIVIDAD = {
    "dibujo": {}
   },
   "pdfcer": {
-   "inter": 0.6803,
+   "inter": 0.6414,
    "ms": {
-    "pasar": 8.76,
-    "abrir": 13.24,
-    "ampliar": 39.98,
-    "scroll": 7.91,
-    "salto": 8.86,
-    "zoom": 36.59,
-    "gigante": 17315.39
+    "pasar": 10.41,
+    "abrir": 15.5,
+    "ampliar": 41.12,
+    "scroll": 8.1,
+    "salto": 8.75,
+    "zoom": 35.52,
+    "gigante": 16804.88
    },
    "p90": {
-    "pasar": 57.12,
-    "abrir": 94.71,
-    "ampliar": 326.23
+    "pasar": 70.22,
+    "abrir": 78.41,
+    "ampliar": 457.14
    },
    "malas": {
     "pasar": [
-     2,
+     8,
      575
     ],
     "abrir": [
-     0,
+     1,
      57
     ],
     "ampliar": [
@@ -2936,16 +2936,16 @@ window.ARENA_INTERACTIVIDAD = {
     ]
    },
    "notas": {
-    "pasar": 0.6273,
-    "abrir": 0.8967,
-    "ampliar": 0.4473,
+    "pasar": 0.5748,
+    "abrir": 0.822,
+    "ampliar": 0.4189,
     "scroll": 1.0,
     "salto": 1.0,
     "zoom": 1.0,
     "gigante": 0.0
    },
-   "abrir": 15.13,
-   "zoom1000": 8.73,
+   "abrir": 10.24,
+   "zoom1000": 8.75,
    "estados": {
     "scroll": "ok",
     "zoom": "ok",
