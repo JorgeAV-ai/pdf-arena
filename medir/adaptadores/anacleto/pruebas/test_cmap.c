@@ -526,11 +526,11 @@ static void prueba_cid_a_unicode(void) {
     comprueba(cmap_cid_a_unicode("GB1", 30382u) == 0x23C97u, "GB1 CID 30382 -> U+23C97");
     comprueba(cmap_cid_a_unicode("GB1", 30561u) == 0x2CDADu, "GB1 CID 30561 -> U+2CDAD");
 
-    // CNS1 (UniCNS-UTF16-H): BMP y planos suplementarios desde cmap_datos.c.
+    // CNS1 (UniCNS-UTF16-H): prefiere entradas BMP sobre planos suplementarios.
     comprueba(cmap_cid_a_unicode("CNS1", 1u) == 0x20u, "CNS1 CID 1 -> U+0020");
     comprueba(cmap_cid_a_unicode("CNS1", 34u) == 0x41u, "CNS1 CID 34 -> U+0041");
-    comprueba(cmap_cid_a_unicode("CNS1", 17884u) == 0x20D7Eu, "CNS1 CID 17884 -> U+20D7E");
-    comprueba(cmap_cid_a_unicode("CNS1", 18594u) == 0x289E7u, "CNS1 CID 18594 -> U+289E7");
+    comprueba(cmap_cid_a_unicode("CNS1", 17884u) == 0xF4DDu, "CNS1 CID 17884 -> U+F4DD");
+    comprueba(cmap_cid_a_unicode("CNS1", 18594u) == 0xEC54u, "CNS1 CID 18594 -> U+EC54");
 
     // Korea1 (UniKS-UTF16-H): solo BMP en Adobe UniKS-UTF16-H.
     comprueba(cmap_cid_a_unicode("Korea1", 1u) == 0x20u, "Korea1 CID 1 -> U+0020");

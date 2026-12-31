@@ -6637,20 +6637,21 @@ static void texto(void *base, const Texto *t, const Clip *clip) {
     Color c_relleno = color_con_alfa(c_base, e->opacidad_relleno);
     Color c_trazo = color_con_alfa(d->celda.sin_color_activo ? d->celda.color_base : ct_raw,
                                    e->opacidad_trazo);
-    double grosor_u = (t->grosor_trazo > 0.0) ? t->grosor_trazo : e->grosor;
     int extremo_t = t->extremo_trazo;
     int union_t = t->union_trazo;
     double inglete_t = (t->inglete_trazo > 0.0) ? t->inglete_trazo : 10.0;
-    double escala_h = (t->escala_h != 0.0) ? t->escala_h : 1.0;
     double tc_em = (t->tamano != 0.0) ? (t->interletra / t->tamano) : 0.0;
     double tw_em = (t->tamano != 0.0) ? (t->interpalabra / t->tamano) : 0.0;
-    double det_bt = sqrt(fabs(base_texto.a * base_texto.d - base_texto.b * base_texto.c));
-    double escala_w = (t->tamano != 0.0 && escala_h != 0.0)
-                          ? det_bt / (fabs(t->tamano) * sqrt(fabs(escala_h)))
-                          : sqrt(fabs(e->ctm.a * e->ctm.d - e->ctm.b * e->ctm.c));
+    double escala_w = matriz_escala(e->ctm);
     if (!(escala_w > 0.0) || !isfinite(escala_w)) escala_w = 1.0;
-    double grosor_px = grosor_u * escala_w;
-    if (!(grosor_px > 0.0) || !isfinite(grosor_px)) grosor_px = 1.0;
+    double grosor_px;
+    if (t->grosor_trazo < 0.0) {
+        grosor_px = 1.0;
+    } else {
+        double grosor_u = (t->grosor_trazo > 0.0) ? t->grosor_trazo : e->grosor;
+        grosor_px = grosor_u * escala_w;
+        if (!(grosor_px > 0.0) || !isfinite(grosor_px)) grosor_px = 1.0;
+    }
     double pad_trazo = traza ? grosor_px * 0.5 + 1.0 : 0.0;
 
     // Fuentes compuestas: reutiliza CMap, CIDToGIDMap y WMode guardados.

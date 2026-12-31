@@ -1640,6 +1640,19 @@ static void prueba_regresiones_v080(void) {
             "endcidchar\n"
             "endcmap\n"
             "end end\n";
+        const char tounicode[] =
+            "/CIDInit /ProcSet findresource begin\n"
+            "12 dict begin\n"
+            "begincmap\n"
+            "1 begincodespacerange\n"
+            "<00> <FF>\n"
+            "endcodespacerange\n"
+            "2 beginbfchar\n"
+            "<20> <0020>\n"
+            "<41> <0041>\n"
+            "endbfchar\n"
+            "endcmap\n"
+            "end end\n";
         b_texto(&b, "%PDF-1.4\n");
         off[1] = b.n; b_texto(&b, "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
         off[2] = b.n; b_texto(&b, "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
@@ -1648,13 +1661,15 @@ static void prueba_regresiones_v080(void) {
         off[4] = b.n; b_printf(&b, "4 0 obj\n<< /Length %zu >>\nstream\n%s\nendstream\nendobj\n",
                                sizeof cont - 1, cont);
         off[5] = b.n; b_texto(&b, "5 0 obj\n<< /Type /Font /Subtype /Type0 /BaseFont /Helvetica "
-                                  "/Encoding 7 0 R /DescendantFonts [6 0 R] >>\nendobj\n");
+                                  "/Encoding 7 0 R /ToUnicode 8 0 R /DescendantFonts [6 0 R] >>\nendobj\n");
         off[6] = b.n; b_texto(&b, "6 0 obj\n<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Helvetica "
                                   "/DW 500 /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) "
                                   "/Supplement 0 >> >>\nendobj\n");
         off[7] = b.n; b_printf(&b, "7 0 obj\n<< /Length %zu >>\nstream\n%s\nendstream\nendobj\n",
                                sizeof cmap - 1, cmap);
-        cerrar_pdf_buf(&b, off, 7);
+        off[8] = b.n; b_printf(&b, "8 0 obj\n<< /Length %zu >>\nstream\n%s\nendstream\nendobj\n",
+                               sizeof tounicode - 1, tounicode);
+        cerrar_pdf_buf(&b, off, 8);
         Lienzo *lz = ejecutar_pdf_mem(&b, 160, 40);
         free(b.p);
         COMPROBAR(lz != NULL, "tw_single_byte_cmap: lienzo");
@@ -1684,6 +1699,50 @@ static void prueba_regresiones_v080(void) {
                       "tw_single_byte_cmap: 2-byte 0x0020 no debe aplicar Tw (izq=%d der=%d)",
                       l2_izq, l2_der);
             lienzo_libre(lz);
+        }
+    }
+
+    // 10. negrita_tm_no_engorda: escala_w del trazo de texto sale solo de CTM, nunca de Tm.
+    {
+        const char *conts[2] = {
+            "0 g 0 G 0.3 w 2 Tr BT /F1 20 Tf 1 0 0 1 10 10 Tm (O) Tj ET",
+            "0 g 0 G 0.3 w 2 Tr BT /F1 1 Tf 20 0 0 20 10 10 Tm (O) Tj ET"
+        };
+        int ink[2] = {0, 0};
+        int ok = 1;
+        for (int k = 0; k < 2; k++) {
+            Buf b = {0};
+            size_t off[6] = {0};
+            b_texto(&b, "%PDF-1.4\n");
+            off[1] = b.n; b_texto(&b, "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+            off[2] = b.n; b_texto(&b, "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+            off[3] = b.n; b_texto(&b, "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 40 40] "
+                                      "/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>\nendobj\n");
+            off[4] = b.n; b_printf(&b, "4 0 obj\n<< /Length %zu >>\nstream\n%s\nendstream\nendobj\n",
+                                   strlen(conts[k]), conts[k]);
+            off[5] = b.n; b_texto(&b, "5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n");
+            cerrar_pdf_buf(&b, off, 5);
+            Lienzo *lz = ejecutar_pdf_mem(&b, 40, 40);
+            free(b.p);
+            COMPROBAR(lz != NULL, "negrita_tm_no_engorda: lienzo %d", k);
+            if (!lz) {
+                ok = 0;
+                continue;
+            }
+            int paso = lienzo_paso(lz);
+            const uint8_t *dat = lienzo_datos_const(lz);
+            for (int y = 0; y < 40; y++) {
+                const uint8_t *fila = dat + (size_t)y * (size_t)paso;
+                for (int x = 0; x < 40; x++) {
+                    if (fila[x * 4 + 3] > 32) ink[k]++;
+                }
+            }
+            lienzo_libre(lz);
+        }
+        if (ok) {
+            COMPROBAR(ink[0] > 0 && ink[0] == ink[1],
+                      "negrita_tm_no_engorda: Tm no debe engordar el trazo (ink0=%d ink1=%d)",
+                      ink[0], ink[1]);
         }
     }
 }
