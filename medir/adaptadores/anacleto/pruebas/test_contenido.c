@@ -62,6 +62,9 @@ typedef struct {
     double ultimo_grosor_trazo, ultimo_interletra, ultimo_interpalabra, ultimo_escala_h;
     int ultimo_extremo_trazo, ultimo_union_trazo;
     double ultima_inglete_trazo;
+    int ultimo_n_guion_trazo;
+    double ultimo_guion_trazo[16];
+    double ultima_fase_trazo;
     int ultimo_hay_heredado;
     Color ultimo_relleno_heredado, ultimo_trazo_heredado;
     double ultimo_grosor_heredado;
@@ -141,6 +144,10 @@ static void cb_texto(void *ctx, const Texto *texto, const Clip *clip) {
     g->ultimo_extremo_trazo = texto->extremo_trazo;
     g->ultimo_union_trazo = texto->union_trazo;
     g->ultima_inglete_trazo = texto->inglete_trazo;
+    g->ultimo_n_guion_trazo = texto->n_guion_trazo;
+    g->ultima_fase_trazo = texto->fase_trazo;
+    for (int i = 0; i < texto->n_guion_trazo && i < 16 && texto->guion_trazo; i++)
+        g->ultimo_guion_trazo[i] = texto->guion_trazo[i];
     g->ultimo_interletra = texto->interletra;
     g->ultimo_interpalabra = texto->interpalabra;
     g->ultimo_escala_h = texto->escala_h;
@@ -1150,8 +1157,9 @@ static void prueba_v060_contenido(void) {
                      "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] "
                      "/Resources 5 0 R /Contents 4 0 R >>\nendobj\n");
         // 1) BT /T3 10 Tf 0 0 Td 3 Tr (AA) Tj 0 Tr (A) Tj ET:
-        //    3 Tr no dibuja pero avanza 2 * (500 * 0.001 * 10) = 10 -> el tercer 'A'
-        //    dibuja su rectángulo [0..100] escalado a 0.01 en x = 10..11!
+        //    ISO 32000-1 §9.3.6: los CharProcs de Type 3 ignoran Tr y se dibujan los
+        //    3 glifos 'A'; además avanzan 2 * (500 * 0.001 * 10) = 10 -> el tercer 'A'
+        //    dibuja su rectángulo [0..100] escalado a 0.01 en x = 10..11.
         // 2) Además el CharProc empieza con d1 y hace "1 1 1 rg" que debe ignorarse:
         //    el relleno conserva el color previo rojo (1, 0, 0).
         // 3) 0.5 0.5 0.5 rg con /DefaultRGB CalRGB Gamma [2.2 2.2 2.2] sustituye DeviceRGB.
@@ -1200,8 +1208,8 @@ static void prueba_v060_contenido(void) {
             Dispositivo d = dispositivo_grabador();
             e = contenido_ejecutar(doc, pag, &d, &g);
             comprueba(&g, e == A_OK, "v060: ejecutar");
-            // 1 relleno del tercer 'A' (3 Tr no dibuja los dos primeros) + 1 del rect final = 2.
-            comprueba(&g, g.n_rellenar == 2, "type3 3Tr: solo 1 glifo visible + rect final");
+            // ISO 32000-1 §9.3.6: Type 3 ignora Tr -> 3 rellenos 'A' + 1 rect final = 4.
+            comprueba(&g, g.n_rellenar == 4, "type3 3Tr: 3 glifos dibujados + rect final");
             // /DefaultRGB con Gamma 4.0 lleva 0.5 lineal a 0.0625 -> ~0.278 sRGB (sin DefaultRGB sería 0.5).
             comprueba(&g, g.ultimo_color.r > 0.15f && g.ultimo_color.r < 0.38f,
                       "DefaultRGB: convierte color via CalRGB");
@@ -1259,7 +1267,8 @@ static void prueba_v060_contenido(void) {
         if (pag) {
             Dispositivo d = dispositivo_grabador();
             e = contenido_ejecutar(doc, pag, &d, &g);
-            comprueba(&g, e == A_OK && g.n_rellenar == 1, "v060_t3: 1 glifo dibujado");
+            // ISO 32000-1 §9.3.6: Type 3 ignora Tr -> se dibujan los 3 glifos 'A'.
+            comprueba(&g, e == A_OK && g.n_rellenar == 3, "v060_t3: 3 glifos dibujados");
             comprueba(&g, cerca(g.ultima_caja_ruta.x0, 10.0) &&
                               cerca(g.ultima_caja_ruta.x1, 11.0),
                       "v060_t3: avance 3 Tr por d1 = 10.0");
@@ -1771,6 +1780,34 @@ static void prueba_letras_avance_cero(void) {
     pdf_cerrar(doc);
 }
 
+static void prueba_texto_grosor_ctm(void) {
+    Grabador g;
+    memset(&g, 0, sizeof g);
+    // CTM = 0.05, w = 2, Tm = 20: grosor_trazo se escala solo por CTM (2 * 0.05 = 0.1), nunca por Tm.
+    int r = ejecuta(&g, "0.05 0 0 0.05 0 0 cm 2 w BT /F1 1 Tf 20 0 0 20 0 0 Tm 2 Tr (A) Tj ET", NULL);
+    comprueba(&g, r == A_OK && g.n_texto == 1, "texto grosor ctm: ejecuta");
+    comprueba(&g, cerca(g.ultimo_grosor_trazo, 0.1),
+              "texto grosor ctm: escala por CTM sin Tm (0.1)");
+
+    // 0 w debe pasar -1.0 como centinela explícito de línea capilar.
+    memset(&g, 0, sizeof g);
+    r = ejecuta(&g, "0 w BT /F1 10 Tf 2 Tr (A) Tj ET", NULL);
+    comprueba(&g, r == A_OK && g.n_texto == 1, "texto grosor 0: ejecuta");
+    comprueba(&g, g.ultimo_grosor_trazo == -1.0,
+              "texto grosor 0: centinela -1.0");
+
+    // Guiones y fase escalados por CTM (0.5).
+    memset(&g, 0, sizeof g);
+    r = ejecuta(&g, "0.5 0 0 0.5 0 0 cm [10 5] 2 d 4 w BT /F1 10 Tf 2 Tr (A) Tj ET", NULL);
+    comprueba(&g, r == A_OK && g.n_texto == 1, "texto guion ctm: ejecuta");
+    comprueba(&g, cerca(g.ultimo_grosor_trazo, 2.0), "texto guion ctm: grosor 2.0");
+    comprueba(&g, g.ultimo_n_guion_trazo == 2 &&
+                      cerca(g.ultimo_guion_trazo[0], 5.0) &&
+                      cerca(g.ultimo_guion_trazo[1], 2.5) &&
+                      cerca(g.ultima_fase_trazo, 1.0),
+              "texto guion ctm: guiones [5 2.5] fase 1.0");
+}
+
 int main(void) {
     prueba_camino();
     prueba_ctm();
@@ -1813,6 +1850,7 @@ int main(void) {
     prueba_form_cache_pureza();
     prueba_wt25b();
     prueba_v060_contenido();
+    prueba_texto_grosor_ctm();
     printf("pruebas de contenido: %d fallos\n", fallos_totales);
     return fallos_totales ? 1 : 0;
 }

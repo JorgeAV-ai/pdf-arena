@@ -2801,16 +2801,30 @@ static void mostrar(Interprete *it, const unsigned char *s, size_t n) {
         if (es_glifo_unico) t.color.a = (float)acota01(e->opacidad_r);
         t.modo_render = usa_patron ? 1 : mr;
         t.color_trazo = e->trazo;
-        t.grosor_trazo = e->grosor;
+        double sc_ctm = escala_ctm_trazo(e->ctm);
+        double g_esc_t[64];
+        const double *gp_t = NULL;
+        double fase_t = e->fase;
+        if (e->n_guion > 0) {
+            int ng = e->n_guion < 64 ? e->n_guion : 64;
+            if (sc_ctm != 1.0) {
+                for (int gi = 0; gi < ng; gi++) g_esc_t[gi] = e->guion[gi] * sc_ctm;
+                gp_t = g_esc_t;
+                fase_t *= sc_ctm;
+            } else {
+                gp_t = e->guion;
+            }
+            t.n_guion_trazo = ng;
+        }
+        t.grosor_trazo = (e->grosor > 0.0) ? e->grosor * sc_ctm : -1.0;
         t.extremo_trazo = e->extremo;
         t.union_trazo = e->union_;
         t.inglete_trazo = e->inglete;
         t.interletra = e->interletra;
         t.interpalabra = e->interpalabra;
         t.escala_h = e->escala_h;
-        t.guion_trazo = e->n_guion > 0 ? e->guion : NULL;
-        t.n_guion_trazo = e->n_guion;
-        t.fase_trazo = e->fase;
+        t.guion_trazo = gp_t;
+        t.fase_trazo = fase_t;
         Clip clip = clip_actual(it);
         it->disp->texto(it->ctx, &t, &clip);
     }
