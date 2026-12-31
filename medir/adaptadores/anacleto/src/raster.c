@@ -2552,7 +2552,7 @@ static int agujas_construir(const Ruta *r, Matriz m, Aguja **out, int *out_n) {
     if (ntri >= 2) {
         int pares = 0, pegados = 0;
         int k_tes = 0;
-        Punto prev[3], cur[3];
+        Punto prev[3] = {0}, cur[3] = {0};
         int tiene_prev = 0;
         for (int i = 0; i < r->n; ) {
             int paso = tri_subcamino(r, i, &k_tes, m, cur);

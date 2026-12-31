@@ -2337,7 +2337,7 @@ static FuenteTexto *fuente_texto_info(Interprete *it, const Estado *e) {
     }
     Fuente *f = NULL;
     uint8_t *datos = NULL;
-    CMap *cm = NULL;
+    const CMap *cm = NULL;
     uint8_t *cid_a_gid = NULL;
     size_t cid_a_gid_n = 0;
     int simbolica = 0;

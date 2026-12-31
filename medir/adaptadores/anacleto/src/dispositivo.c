@@ -1921,6 +1921,7 @@ static void circ_acumular_tramo(float *acc_row, int w, float x0, float x1,
 static int clip_todo_rect_alineado(const Clip *clip, Matriz m);
 static int subcamino_es_rect_alineado(const Segmento *seg, size_t n, Matriz m,
                                       Rect *out);
+static int camino_es_rect_alineado(const RutaContenido *r, Matriz m);
 static int rellenar_rect_alineado_u8(DispositivoAnacleto *d, Estado *e,
                                      const RutaContenido *r, Color c, Rect area,
                                      const Clip *clip);
@@ -13167,7 +13168,7 @@ static void grupo_inicio(void *base, const Grupo *grupo) {
                                 ruta_cerrar(qr);
                                 pintor_matriz(qp, matriz_identidad());
                                 pintor_color_relleno(qp, (Color){1, 1, 1, 1});
-                                pintor_rellenar(qp, qr, REGLA_NO_CERO);
+                                pintor_rellenar(qp, qr, REGLA_NO_NULA);
                                 const uint8_t *qd = lienzo_datos_const(ql);
                                 int qpaso = lienzo_paso(ql);
                                 for (int yy = 0; yy < area_h; yy++) {
