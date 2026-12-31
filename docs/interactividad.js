@@ -442,7 +442,7 @@ window.ARENA_INTERACTIVIDAD = {
   },
   {
    "id": "sanguina",
-   "nombre": "sanguina 0.3.0",
+   "nombre": "sanguina 0.3.1",
    "nota": "motor propio en Blood, sin dependencias",
    "autor": "rafadc",
    "emoji": null
@@ -3150,20 +3150,20 @@ window.ARENA_INTERACTIVIDAD = {
    "dibujo": {}
   },
   "sanguina": {
-   "inter": 0.9992,
+   "inter": 0.9993,
    "ms": {
-    "pasar": 1.85,
-    "abrir": 3.17,
-    "ampliar": 5.52,
-    "scroll": 1.43,
-    "salto": 1.73,
-    "zoom": 3.87,
-    "gigante": 550.54
+    "pasar": 1.62,
+    "abrir": 3.02,
+    "ampliar": 5.72,
+    "scroll": 1.32,
+    "salto": 1.61,
+    "zoom": 3.86,
+    "gigante": 545.86
    },
    "p90": {
-    "pasar": 5.11,
-    "abrir": 8.26,
-    "ampliar": 13.15
+    "pasar": 4.63,
+    "abrir": 8.46,
+    "ampliar": 13.45
    },
    "malas": {
     "pasar": [
@@ -3180,7 +3180,7 @@ window.ARENA_INTERACTIVIDAD = {
     ]
    },
    "notas": {
-    "pasar": 0.997,
+    "pasar": 0.9974,
     "abrir": 1.0,
     "ampliar": 1.0,
     "scroll": 1.0,
@@ -3188,8 +3188,8 @@ window.ARENA_INTERACTIVIDAD = {
     "zoom": 1.0,
     "gigante": 1.0
    },
-   "abrir": 101.29,
-   "zoom1000": 1.65,
+   "abrir": 42.04,
+   "zoom1000": 1.61,
    "estados": {
     "scroll": "ok",
     "zoom": "ok",
