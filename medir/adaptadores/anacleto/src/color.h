@@ -82,6 +82,15 @@ struct ColorEspacio {
 // no es un espacio de color que este módulo dibuje (Pattern, por ejemplo).
 ColorEspacio *color_espacio(PdfDoc *d, const PdfObj *obj);
 
+typedef struct {
+    const PdfObj *gris;
+    const PdfObj *rgb;
+    const PdfObj *cmyk;
+} ColorPorDefecto;
+
+ColorEspacio *color_espacio_con_defecto(PdfDoc *d, const PdfObj *obj,
+                                        const ColorPorDefecto *def);
+
 // Convierte un color a RGB de 8 bits. entrada lleva n componentes en las
 // unidades naturales de cada espacio: 0..1 salvo Lab (L de 0 a 100 y a/b en su
 // rango), Indexed (el índice) y DeviceN (un tinte por componente). Los

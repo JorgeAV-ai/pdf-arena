@@ -142,6 +142,8 @@ typedef struct {
     double opacidad;          // opacidad de relleno (/ca) para /ImageMask
     int hay_patron;           // 1 si /ImageMask pinta con el patrón de relleno activo
     PatronRelleno patron;     // patrón de relleno para /ImageMask
+    const PdfObj *cs_obj;        // /ColorSpace resuelto para imagen inline (p. ej. /C0 -> DeviceN)
+    const PdfObj *default_cs[3]; // /DefaultGray, /DefaultRGB, /DefaultCMYK vigentes (o NULL)
 } ImagenPintada;
 
 typedef struct {
