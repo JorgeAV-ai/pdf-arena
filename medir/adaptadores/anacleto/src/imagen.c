@@ -1019,7 +1019,7 @@ static double decodificar(const FuenteImagen *f, int c, unsigned v, int bpc) {
     return t;
 }
 
-#define IM_MAX_COMP 8
+#define IM_MAX_COMP 32
 
 // ¿El /Decode no cambia nada? Con [0 1] por componente la muestra vale igual
 // y se conserva la copia directa.
@@ -1103,11 +1103,22 @@ static void fila_a_rgb_m(const FuenteImagen *f, const uint8_t *fila, int64_t anc
     if (n > IM_MAX_COMP) n = IM_MAX_COMP;
     // Con 8 bits por componente, decodificar() sale de una tabla de 256 y el
     // switch de muestra_bits desaparece del bucle.
-    double lut[IM_MAX_COMP][256] = {{0.0}};
+    double lut_pila[8][256];
+    double (*lut)[256] = NULL;
+    int lut_heap = 0;
     int con_lut = f->bpc == 8 && !f->mascara && !f->indexed;
-    if (con_lut)
-        for (int k = 0; k < n; k++)
-            for (int v = 0; v < 256; v++) lut[k][v] = decodificar(f, k, (unsigned)v, 8);
+    if (con_lut) {
+        if (n <= 8) {
+            lut = lut_pila;
+        } else {
+            lut = a_malloc((size_t)n * sizeof *lut);
+            if (lut) lut_heap = 1;
+            else con_lut = 0;
+        }
+        if (con_lut)
+            for (int k = 0; k < n; k++)
+                for (int v = 0; v < 256; v++) lut[k][v] = decodificar(f, k, (unsigned)v, 8);
+    }
     for (int64_t x = 0; x < ancho; x++) {
         if (f->mascara) {
             unsigned m = muestra_bits(fila, x, 1);
@@ -1186,6 +1197,7 @@ static void fila_a_rgb_m(const FuenteImagen *f, const uint8_t *fila, int64_t anc
         }
         if (alfa) alfa[x] = apagado ? 0 : 255;
     }
+    if (lut_heap) free(lut);
 }
 
 // ================================================================
@@ -2889,11 +2901,11 @@ static void fuente_liberar(FuenteImagen *f) {
     f->color_ctx = NULL;
 }
 
-AEstado imagen_dibujar_color(PdfDoc *d, const PdfObj *obj, Lienzo *l, Matriz m, Rect clip,
-                             Color relleno) {
+AEstado imagen_dibujar_color_def(PdfDoc *d, const PdfObj *obj, Lienzo *l, Matriz m, Rect clip,
+                                 Color relleno, const PdfObj *const def_cs[3]) {
     FuenteImagen f;
     memset(&f, 0, sizeof f);
-    AEstado e = pdf_imagen_fuente(d, obj, &f);
+    AEstado e = pdf_imagen_fuente_def(d, obj, &f, def_cs);
     if (e != A_OK) {
         fuente_liberar(&f);
         return e;
@@ -2926,6 +2938,11 @@ AEstado imagen_dibujar_color(PdfDoc *d, const PdfObj *obj, Lienzo *l, Matriz m, 
     }
     fuente_liberar(&f);
     return e;
+}
+
+AEstado imagen_dibujar_color(PdfDoc *d, const PdfObj *obj, Lienzo *l, Matriz m, Rect clip,
+                             Color relleno) {
+    return imagen_dibujar_color_def(d, obj, l, m, clip, relleno, NULL);
 }
 
 AEstado imagen_dibujar(PdfDoc *d, const PdfObj *obj, Lienzo *l, Matriz m, Rect clip) {

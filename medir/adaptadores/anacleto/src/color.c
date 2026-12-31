@@ -1328,7 +1328,8 @@ static int tinte_funcion(void *ctx, int n_in, const float *in, int n_out, float 
 
 // ------------------------------------------------------------------ espacios desde PDF
 
-static ColorEspacio *espacio_pdf(PdfDoc *d, const PdfObj *obj, int profundidad) {
+static ColorEspacio *espacio_pdf(PdfDoc *d, const PdfObj *obj, int profundidad,
+                                 const ColorPorDefecto *def, int en_def) {
     const PdfObj *familia;
     const char *nom;
     if (!d || !obj || profundidad > 8) return NULL;
@@ -1337,9 +1338,30 @@ static ColorEspacio *espacio_pdf(PdfDoc *d, const PdfObj *obj, int profundidad) 
     if (obj_nombre_p(obj)) {
         nom = obj_nombre(obj);
         if (!nom) return NULL;
-        if (!strcmp(nom, "DeviceGray") || !strcmp(nom, "G")) return color_gray();
-        if (!strcmp(nom, "DeviceRGB") || !strcmp(nom, "RGB")) return color_rgb();
-        if (!strcmp(nom, "DeviceCMYK") || !strcmp(nom, "CMYK")) return color_cmyk();
+        if (!strcmp(nom, "DeviceGray") || !strcmp(nom, "G")) {
+            if (def && !en_def && def->gris) {
+                ColorEspacio *alt = espacio_pdf(d, def->gris, profundidad + 1, def, 1);
+                if (alt && color_componentes(alt) == 1) return alt;
+                color_espacio_libre(alt);
+            }
+            return color_gray();
+        }
+        if (!strcmp(nom, "DeviceRGB") || !strcmp(nom, "RGB")) {
+            if (def && !en_def && def->rgb) {
+                ColorEspacio *alt = espacio_pdf(d, def->rgb, profundidad + 1, def, 1);
+                if (alt && color_componentes(alt) == 3) return alt;
+                color_espacio_libre(alt);
+            }
+            return color_rgb();
+        }
+        if (!strcmp(nom, "DeviceCMYK") || !strcmp(nom, "CMYK")) {
+            if (def && !en_def && def->cmyk) {
+                ColorEspacio *alt = espacio_pdf(d, def->cmyk, profundidad + 1, def, 1);
+                if (alt && color_componentes(alt) == 4) return alt;
+                color_espacio_libre(alt);
+            }
+            return color_cmyk();
+        }
         return NULL;  // Pattern y nombres desconocidos no son un color
     }
     if (!obj_array_p(obj) || obj_largo(obj) < 2) return NULL;
@@ -1385,7 +1407,7 @@ static ColorEspacio *espacio_pdf(PdfDoc *d, const PdfObj *obj, int profundidad) 
         return color_lab_rango(blanco, rango);
     }
     if (!strcmp(nom, "Indexed")) {
-        ColorEspacio *base = espacio_pdf(d, obj_indice(d, obj, 1), profundidad + 1);
+        ColorEspacio *base = espacio_pdf(d, obj_indice(d, obj, 1), profundidad + 1, def, en_def);
         const PdfObj *hi = obj_indice(d, obj, 2);
         const uint8_t *consulta;
         uint8_t *propio = NULL;
@@ -1400,12 +1422,13 @@ static ColorEspacio *espacio_pdf(PdfDoc *d, const PdfObj *obj, int profundidad) 
     if (!strcmp(nom, "ICCBased")) {
         const PdfObj *dic = obj_indice(d, obj, 1);
         int n = (int)numero_clave(d, dic, "N", 3);
-        ColorEspacio *alterno = espacio_pdf(d, obj_clave(d, dic, "Alternate"), profundidad + 1);
+        ColorEspacio *alterno =
+            espacio_pdf(d, obj_clave(d, dic, "Alternate"), profundidad + 1, def, en_def);
         // El perfil no se interpreta: se usa el alternativo o, sin él, /N.
         return color_iccbased(alterno, n);
     }
     if (!strcmp(nom, "Separation")) {
-        ColorEspacio *alterno = espacio_pdf(d, obj_indice(d, obj, 2), profundidad + 1);
+        ColorEspacio *alterno = espacio_pdf(d, obj_indice(d, obj, 2), profundidad + 1, def, en_def);
         int nodos = 0;
         FuncionCache cache = {0};
         Funcion *f = funcion_pdf(d, obj_indice(d, obj, 3), 0, NULL, &nodos, &cache);
@@ -1418,7 +1441,7 @@ static ColorEspacio *espacio_pdf(PdfDoc *d, const PdfObj *obj, int profundidad) 
     if (!strcmp(nom, "DeviceN")) {
         const PdfObj *nombres = obj_indice(d, obj, 1);
         int n = obj_array_p(nombres) ? obj_largo(nombres) : 0;
-        ColorEspacio *alterno = espacio_pdf(d, obj_indice(d, obj, 2), profundidad + 1);
+        ColorEspacio *alterno = espacio_pdf(d, obj_indice(d, obj, 2), profundidad + 1, def, en_def);
         int nodos = 0;
         FuncionCache cache = {0};
         Funcion *f = funcion_pdf(d, obj_indice(d, obj, 3), 0, NULL, &nodos, &cache);
@@ -1437,10 +1460,22 @@ static ColorEspacio *espacio_pdf(PdfDoc *d, const PdfObj *obj, int profundidad) 
 
 ColorEspacio *color_espacio(PdfDoc *d, const PdfObj *obj) {
 #ifdef ANA_COLOR_CON_PDF
-    return espacio_pdf(d, obj, 0);
+    return espacio_pdf(d, obj, 0, NULL, 0);
 #else
     (void)d;
     (void)obj;
+    return NULL;
+#endif
+}
+
+ColorEspacio *color_espacio_con_defecto(PdfDoc *d, const PdfObj *obj,
+                                        const ColorPorDefecto *def) {
+#ifdef ANA_COLOR_CON_PDF
+    return espacio_pdf(d, obj, 0, def, 0);
+#else
+    (void)d;
+    (void)obj;
+    (void)def;
     return NULL;
 #endif
 }

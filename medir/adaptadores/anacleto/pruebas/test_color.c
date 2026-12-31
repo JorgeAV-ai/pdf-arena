@@ -1114,6 +1114,84 @@ static void prueba_funcion_dieciseis(void) {
     free(muestras);
 }
 
+static void prueba_color_por_defecto(void) {
+    enum { N_OBJ = 8 };
+    size_t off[N_OBJ] = {0};
+    Buf b = {0};
+    PdfDoc *d = NULL;
+
+    b_texto(&b, "%PDF-1.4\n");
+    b_objeto(&b, off, 1,
+             "<< /Type /Catalog /Pages 2 0 R /DefRGB 3 0 R /Idx 4 0 R "
+             "/Sep 6 0 R /BadGray 7 0 R >>");
+    b_objeto(&b, off, 2, "<< /Type /Pages /Kids [] /Count 0 >>");
+    b_objeto(&b, off, 3,
+             "[/CalRGB << /WhitePoint [0.9505 1 1.089] /Gamma [2.2 2.2 2.2] >>]");
+    b_objeto(&b, off, 4, "[/Indexed /DeviceRGB 1 <808080FF0000>]");
+    b_objeto(&b, off, 5,
+             "<< /FunctionType 2 /Domain [0 1] /C0 [0.5 0.5 0.5] /C1 [0.5 0.5 0.5] /N 1 >>");
+    b_objeto(&b, off, 6, "[/Separation /X /DeviceRGB 5 0 R]");
+    b_objeto(&b, off, 7, "/DeviceGray");
+    cerrar_pdf_buf(&b, off, N_OBJ);
+    if (!abrir_pdf_buf(&b, &d, "temporal para ColorPorDefecto")) {
+        free(b.p);
+        return;
+    }
+    free(b.p);
+
+    const PdfObj *cat = pdf_catalogo(d);
+    const PdfObj *def_rgb = pdf_dict_get(cat, "DefRGB");
+    const PdfObj *idx = pdf_dict_get(cat, "Idx");
+    const PdfObj *sep = pdf_dict_get(cat, "Sep");
+    const PdfObj *bad_gray = pdf_dict_get(cat, "BadGray");
+    ColorPorDefecto def = {NULL, def_rgb, NULL};
+    ColorEspacio *ref = color_espacio(d, def_rgb);
+    ColorEspacio *idx_def = color_espacio_con_defecto(d, idx, &def);
+    ColorEspacio *idx_sin = color_espacio(d, idx);
+    ColorEspacio *sep_def = color_espacio_con_defecto(d, sep, &def);
+    ColorEspacio *sep_sin = color_espacio(d, sep);
+    comprueba(ref != NULL && idx_def != NULL && idx_sin != NULL &&
+                  sep_def != NULL && sep_sin != NULL,
+              "crea espacios para ColorPorDefecto");
+    if (ref && idx_def && idx_sin && sep_def && sep_sin) {
+        const float cero[1] = {0.0f};
+        const float medio[1] = {0.5f};
+        const float g128[3] = {128.0f / 255.0f, 128.0f / 255.0f, 128.0f / 255.0f};
+        const float g05[3] = {0.5f, 0.5f, 0.5f};
+        uint8_t r_ref[3], r_def[3], r_sin[3];
+
+        color_convertir(ref, g128, 3, r_ref);
+        color_convertir(idx_def, cero, 1, r_def);
+        color_convertir(idx_sin, cero, 1, r_sin);
+        comprueba(rgb_igual(r_def, r_ref), "Indexed usa DefaultRGB");
+        comprueba(!rgb_igual(r_def, r_sin), "Indexed con DefaultRGB difiere de DeviceRGB");
+
+        color_convertir(ref, g05, 3, r_ref);
+        color_convertir(sep_def, medio, 1, r_def);
+        color_convertir(sep_sin, medio, 1, r_sin);
+        comprueba(rgb_igual(r_def, r_ref), "Separation usa DefaultRGB");
+        comprueba(!rgb_igual(r_def, r_sin), "Separation con DefaultRGB difiere de DeviceRGB");
+    }
+    color_espacio_libre(ref);
+    color_espacio_libre(idx_def);
+    color_espacio_libre(idx_sin);
+    color_espacio_libre(sep_def);
+    color_espacio_libre(sep_sin);
+
+    // Fallback cuando DefaultRGB tiene número de componentes incompatible (1 != 3).
+    {
+        ColorPorDefecto def_mal = {NULL, bad_gray, NULL};
+        ColorEspacio *idx_fb = color_espacio_con_defecto(d, idx, &def_mal);
+        const float uno[1] = {1.0f};
+        comprueba(idx_fb != NULL, "Indexed con DefaultRGB inválido hace fallback");
+        if (idx_fb) {
+            espera_rgb("Indexed fallback a DeviceRGB", idx_fb, uno, 1, 255, 0, 0, 0);
+            color_espacio_libre(idx_fb);
+        }
+    }
+    pdf_cerrar(d);
+}
+
 int main(void) {
     prueba_gray();
     prueba_rgb();
@@ -1142,6 +1220,7 @@ int main(void) {
     prueba_devicen_cuarenta();
     prueba_funciones_cien();
     prueba_funcion_por_canal();
+    prueba_color_por_defecto();
     if (fallos == 0) {
         printf("color: %d comprobaciones, todo correcto\n", comprobaciones);
         return 0;

@@ -1260,11 +1260,11 @@ static int filtro_flate_nucleo(const uint8_t *src, size_t n, Buffer *salida) {
     size_t cap;
     size_t mult = n >= (8u * 1024u * 1024u) ? 7u : 3u;
     size_t limite_flate = PDF_DESCOMPRIMIDO_MAX;
-    // Tope anti-bomba: ningún flujo legítimo se expande >64× por encima de 256 MiB
+    // Tope anti-bomba: ningún flujo legítimo se expande >64× por encima de 768 MiB
     // (abismo: 119 MiB -> 515 MiB = 4.3×; gigapixel va por inflar_rgb8 en streaming).
     if (n > 0 && n <= PDF_DESCOMPRIMIDO_MAX / 64u) {
         size_t por_razon = n * 64u;
-        if (por_razon < ((size_t)256 << 20)) por_razon = (size_t)256 << 20;
+        if (por_razon < ((size_t)768 << 20)) por_razon = (size_t)768 << 20;
         if (por_razon < limite_flate) limite_flate = por_razon;
     }
     if (n > (SIZE_MAX - 1024) / mult) cap = limite_flate;
@@ -5393,7 +5393,7 @@ uint8_t *pdf_pagina_contenido(const PdfPagina *p, size_t *n) {
         size_t lim_cont = PDF_DESCOMPRIMIDO_MAX;
         if (k > 1 && total_raw > 0 && total_raw <= PDF_DESCOMPRIMIDO_MAX / 64u) {
             size_t por_razon = total_raw * 64u;
-            if (por_razon < ((size_t)256 << 20)) por_razon = (size_t)256 << 20;
+            if (por_razon < ((size_t)768 << 20)) por_razon = (size_t)768 << 20;
             if (por_razon < lim_cont) lim_cont = por_razon;
         }
         int primera = 1;
