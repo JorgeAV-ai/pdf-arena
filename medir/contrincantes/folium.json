@@ -1,0 +1,16 @@
+{
+  "id": "folium",
+  "orden": 99,
+  "nota": "motor propio en Rust, sin dependencias, para Windows y Android",
+  "autor": "JesusMolineroVazquez",
+  "repo": "https://github.com/JesusMolineroVazquez/Folium",
+  "comando": "estandar",
+  "parientes": [
+    {
+      "de": "pdfium",
+      "tipo": "piezas",
+      "que": "datos, no código: las fuentes Foxit Symbol y Dingbats y la tabla de color CMYK",
+      "prueba": "https://github.com/JesusMolineroVazquez/Folium/blob/main/NOTICE"
+    }
+  ]
+}
