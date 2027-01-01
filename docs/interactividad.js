@@ -477,7 +477,7 @@ window.ARENA_INTERACTIVIDAD = {
   },
   {
    "id": "haydee",
-   "nombre": "Haydee 0.2.0",
+   "nombre": "Haydee 0.3.0",
    "nota": "motor propio en Odin puro, sin dependencias externas (solo core: de Odin)",
    "autor": "yabirgb",
    "emoji": null
@@ -3397,46 +3397,46 @@ window.ARENA_INTERACTIVIDAD = {
    "dibujo": {}
   },
   "haydee": {
-   "inter": 0.4479,
+   "inter": 0.7035,
    "ms": {
-    "pasar": 9.69,
-    "abrir": 9.35,
-    "ampliar": 29.68,
-    "scroll": 5.59,
-    "salto": 6.34,
-    "zoom": 43.62,
-    "gigante": 6237.26
+    "pasar": 3.62,
+    "abrir": 4.9,
+    "ampliar": 9.51,
+    "scroll": 1.33,
+    "salto": 2.65,
+    "zoom": 6.41,
+    "gigante": 3510.44
    },
    "p90": {
-    "pasar": 145.02,
-    "abrir": 64.13,
-    "ampliar": 190.33
+    "pasar": 40.71,
+    "abrir": 24.97,
+    "ampliar": 77.93
    },
    "malas": {
     "pasar": [
-     159,
+     4,
      575
     ],
     "abrir": [
-     15,
+     4,
      57
     ],
     "ampliar": [
-     10,
+     1,
      60
     ]
    },
    "notas": {
-    "pasar": 0.2958,
-    "abrir": 0.3675,
-    "ampliar": 0.3782,
+    "pasar": 0.7133,
+    "abrir": 0.6316,
+    "ampliar": 0.7191,
     "scroll": 1.0,
     "salto": 1.0,
     "zoom": 1.0,
     "gigante": 0.0
    },
-   "abrir": 1.4,
-   "zoom1000": 6.29,
+   "abrir": 1.43,
+   "zoom1000": 2.63,
    "estados": {
     "scroll": "ok",
     "zoom": "ok",
@@ -3444,7 +3444,7 @@ window.ARENA_INTERACTIVIDAD = {
    },
    "dibujo": {
     "gigante": {
-     "motivo": "La manzana más grande no sale con sus guiones en su sitio (bien en 0 de 56 tramos): no hace caso del patrón de guiones o deforma los lados"
+     "motivo": "La manzana más grande no sale con sus guiones en su sitio (bien en 2 de 32 tramos): no hace caso del patrón de guiones o deforma los lados"
     }
    }
   }
