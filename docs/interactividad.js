@@ -372,7 +372,7 @@ window.ARENA_INTERACTIVIDAD = {
   },
   {
    "id": "graimitopdf",
-   "nombre": "GraimitoPDF 0.1.7",
+   "nombre": "GraimitoPDF 0.1.8",
    "nota": "motor propio en Rust, sin dependencias",
    "autor": "frank-graimito",
    "emoji": null
@@ -2682,18 +2682,18 @@ window.ARENA_INTERACTIVIDAD = {
   "graimitopdf": {
    "inter": 0.9989,
    "ms": {
-    "pasar": 2.12,
-    "abrir": 3.8,
-    "ampliar": 5.65,
-    "scroll": 1.48,
-    "salto": 2.57,
-    "zoom": 6.2,
-    "gigante": 353.21
+    "pasar": 2.17,
+    "abrir": 3.62,
+    "ampliar": 5.68,
+    "scroll": 1.77,
+    "salto": 2.98,
+    "zoom": 7.15,
+    "gigante": 362.41
    },
    "p90": {
-    "pasar": 5.55,
-    "abrir": 7.52,
-    "ampliar": 17.87
+    "pasar": 5.71,
+    "abrir": 7.56,
+    "ampliar": 17.25
    },
    "malas": {
     "pasar": [
@@ -2710,7 +2710,7 @@ window.ARENA_INTERACTIVIDAD = {
     ]
    },
    "notas": {
-    "pasar": 0.9955,
+    "pasar": 0.9954,
     "abrir": 1.0,
     "ampliar": 1.0,
     "scroll": 1.0,
@@ -2718,8 +2718,8 @@ window.ARENA_INTERACTIVIDAD = {
     "zoom": 1.0,
     "gigante": 1.0
    },
-   "abrir": 0.81,
-   "zoom1000": 2.54,
+   "abrir": 0.57,
+   "zoom1000": 2.98,
    "estados": {
     "scroll": "ok",
     "zoom": "ok",
