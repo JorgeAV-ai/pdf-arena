@@ -147,7 +147,7 @@ NOVA_TAG = 'v0.7.0'
 # Etiqueta de ALICIA que se compila (ver compilar), commit 2013095; su binario `alicia` ya es el adaptador.
 ALICIA_TAG = 'v0.1.1'
 # Folium: cargo install descarga el adaptador (crates/folium-cli) y el motor de la misma revisión.
-FOLIUM_COMMIT = '9ca5f93acf2d3dd626c2edca3b1f89fc571b3fd1'
+FOLIUM_COMMIT = 'd090842c3ab2a4c1db8d550053c7bd31631214ee'
 # pdf-common: cargo install descarga el adaptador (crates/pdfc-arena) y el motor de la misma revisión.
 PDF_COMMON_COMMIT = '11fc7c4feb05a84de293f6b79f38e734a1840596'
 # Etiqueta de COBOL PDF que se compila (ver compilar); su binario `cobolpdf` ya es el adaptador.
