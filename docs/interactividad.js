@@ -357,6 +357,13 @@ window.ARENA_INTERACTIVIDAD = {
    "emoji": null
   },
   {
+   "id": "folium",
+   "nombre": "Folium 0.2.0",
+   "nota": "motor propio en Rust, sin dependencias, para Windows y Android",
+   "autor": "JesusMolineroVazquez",
+   "emoji": null
+  },
+  {
    "id": "graimitopdf",
    "nombre": "GraimitoPDF 0.1.7",
    "nota": "motor propio en Rust, sin dependencias",
@@ -2562,6 +2569,54 @@ window.ARENA_INTERACTIVIDAD = {
    },
    "abrir": 1.27,
    "zoom1000": 2.19,
+   "estados": {
+    "scroll": "ok",
+    "zoom": "ok",
+    "gigante": "ok"
+   },
+   "dibujo": {}
+  },
+  "folium": {
+   "inter": 0.9608,
+   "ms": {
+    "pasar": 1.75,
+    "abrir": 4.97,
+    "ampliar": 13.68,
+    "scroll": 1.52,
+    "salto": 3.01,
+    "zoom": 8.39,
+    "gigante": 1783.32
+   },
+   "p90": {
+    "pasar": 5.85,
+    "abrir": 16.49,
+    "ampliar": 21.34
+   },
+   "malas": {
+    "pasar": [
+     0,
+     575
+    ],
+    "abrir": [
+     0,
+     57
+    ],
+    "ampliar": [
+     1,
+     60
+    ]
+   },
+   "notas": {
+    "pasar": 0.983,
+    "abrir": 1.0,
+    "ampliar": 0.9083,
+    "scroll": 1.0,
+    "salto": 1.0,
+    "zoom": 1.0,
+    "gigante": 0.8069
+   },
+   "abrir": 35.83,
+   "zoom1000": 2.88,
    "estados": {
     "scroll": "ok",
     "zoom": "ok",
