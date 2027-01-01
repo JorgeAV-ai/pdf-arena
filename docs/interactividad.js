@@ -301,6 +301,13 @@ window.ARENA_INTERACTIVIDAD = {
    "emoji": null
   },
   {
+   "id": "alicia",
+   "nombre": "ALICIA 0.1.1",
+   "nota": "motor propio en Rust, sin dependencias",
+   "autor": "Naxomiun",
+   "emoji": null
+  },
+  {
    "id": "azahar",
    "nombre": "Azahar PDF Reader 0.4.2",
    "nota": "motor propio en Rust puro (MIT), en paralelo con Rayon",
@@ -2191,6 +2198,54 @@ window.ARENA_INTERACTIVIDAD = {
      "motivo": "La manzana más grande no sale con sus guiones en su sitio (bien en 0 de 40 tramos): no hace caso del patrón de guiones o deforma los lados"
     }
    }
+  },
+  "alicia": {
+   "inter": 0.9482,
+   "ms": {
+    "pasar": 3.19,
+    "abrir": 3.77,
+    "ampliar": 8.65,
+    "scroll": 3.22,
+    "salto": 3.99,
+    "zoom": 10.73,
+    "gigante": 6646.08
+   },
+   "p90": {
+    "pasar": 7.45,
+    "abrir": 9.55,
+    "ampliar": 23.46
+   },
+   "malas": {
+    "pasar": [
+     0,
+     575
+    ],
+    "abrir": [
+     0,
+     57
+    ],
+    "ampliar": [
+     0,
+     60
+    ]
+   },
+   "notas": {
+    "pasar": 0.9904,
+    "abrir": 1.0,
+    "ampliar": 0.9604,
+    "scroll": 1.0,
+    "salto": 1.0,
+    "zoom": 1.0,
+    "gigante": 0.3678
+   },
+   "abrir": 0.92,
+   "zoom1000": 3.64,
+   "estados": {
+    "scroll": "ok",
+    "zoom": "ok",
+    "gigante": "ok"
+   },
+   "dibujo": {}
   },
   "azahar": {
    "inter": 0.9321,
