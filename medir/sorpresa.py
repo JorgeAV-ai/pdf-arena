@@ -40,6 +40,8 @@ ZIPS = 30       # por internet.POR_ZIP, 600 documentos
 
 
 # Las páginas en las que los jueces coinciden y otra lectura de la norma también vale. Casi no hace falta: lo dudoso se cae solo.
+# APARTADAS dice de qué semilla son y desde cuándo no cuentan: a quien se midió antes hay que quitársela al leer.
+APARTADAS = {"0562840|1": (792533160, "2027-01-01T12")}
 DISCUTIDAS = {
     "0562840|1": "pinta con la tinta `All`: la norma manda a la vez no usar su color alternativo y usarlo siempre en una pantalla (8.6.6.4)",
 }
@@ -168,9 +170,11 @@ def ultimos():
         return {}
     with open(RESULTADOS) as f:
         res = {r["lector"]: r for r in sorted(map(json.loads, f), key=lambda r: r["fecha"])}
-    for r in res.values():      # las que se apartan después de medir: se descuentan a quien las fallaba
-        for q in DISCUTIDAS.keys() & r["fallos"].keys():
-            c = r["fallos"].pop(q)
+    for r in res.values():      # las que se apartan después de medir se le descuentan también a quien las acertaba
+        for q, (semilla, desde) in APARTADAS.items():
+            if r["semilla"] != semilla or r["fecha"] >= desde:
+                continue
+            c = r["fallos"].pop(q, "bien")
             r["cuenta"][c] -= 1
             r["juzgadas"] -= 1
             if not r["cuenta"][c]:
