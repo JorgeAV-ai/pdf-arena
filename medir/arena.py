@@ -144,8 +144,8 @@ PELICANOPDF_COMMIT = '3e537c40ce96a9783191c5be0d73cfdb896c4967'
 AZAHAR_COMMIT = 'bb19ecade268b6b06016ff7cc84ce31a229b4597'
 # Etiqueta de Nova que se compila (ver compilar), commit 429c822; su binario `nova` ya es el adaptador.
 NOVA_TAG = 'v0.7.0'
-# Etiqueta de ALICIA que se compila (ver compilar), commit 2013095; su binario `alicia` ya es el adaptador.
-ALICIA_TAG = 'v0.1.1'
+# Etiqueta de ALICIA que se compila (ver compilar), commit af030ba; su binario `alicia` ya es el adaptador.
+ALICIA_TAG = 'v0.1.2'
 # Folium: cargo install descarga el adaptador (crates/folium-cli) y el motor de la misma revisión.
 FOLIUM_COMMIT = '9ca5f93acf2d3dd626c2edca3b1f89fc571b3fd1'
 # pdf-common: cargo install descarga el adaptador (crates/pdfc-arena) y el motor de la misma revisión.
