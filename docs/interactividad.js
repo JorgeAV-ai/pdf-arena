@@ -1125,20 +1125,20 @@ window.ARENA_INTERACTIVIDAD = {
    "dibujo": {}
   },
   "kriptapdf": {
-   "inter": 0.9989,
+   "inter": 0.9992,
    "ms": {
-    "pasar": 1.6,
-    "abrir": 2.71,
-    "ampliar": 5.0,
-    "scroll": 1.15,
-    "salto": 3.54,
-    "zoom": 5.55,
-    "gigante": 159.39
+    "pasar": 1.58,
+    "abrir": 2.75,
+    "ampliar": 4.95,
+    "scroll": 1.1,
+    "salto": 2.84,
+    "zoom": 3.94,
+    "gigante": 172.47
    },
    "p90": {
-    "pasar": 4.65,
-    "abrir": 9.66,
-    "ampliar": 17.88
+    "pasar": 4.47,
+    "abrir": 9.09,
+    "ampliar": 17.91
    },
    "malas": {
     "pasar": [
@@ -1155,7 +1155,7 @@ window.ARENA_INTERACTIVIDAD = {
     ]
    },
    "notas": {
-    "pasar": 0.9956,
+    "pasar": 0.997,
     "abrir": 1.0,
     "ampliar": 1.0,
     "scroll": 1.0,
@@ -1163,8 +1163,8 @@ window.ARENA_INTERACTIVIDAD = {
     "zoom": 1.0,
     "gigante": 1.0
    },
-   "abrir": 1.86,
-   "zoom1000": 3.0,
+   "abrir": 1.58,
+   "zoom1000": 2.84,
    "estados": {
     "scroll": "ok",
     "zoom": "ok",
