@@ -302,7 +302,7 @@ window.ARENA_INTERACTIVIDAD = {
   },
   {
    "id": "alicia",
-   "nombre": "ALICIA 0.1.1",
+   "nombre": "ALICIA 0.1.2",
    "nota": "motor propio en Rust, sin dependencias",
    "autor": "Naxomiun",
    "emoji": null
@@ -2200,20 +2200,20 @@ window.ARENA_INTERACTIVIDAD = {
    }
   },
   "alicia": {
-   "inter": 0.9482,
+   "inter": 0.957,
    "ms": {
-    "pasar": 3.19,
-    "abrir": 3.77,
-    "ampliar": 8.65,
-    "scroll": 3.22,
-    "salto": 3.99,
-    "zoom": 10.73,
-    "gigante": 6646.08
+    "pasar": 3.18,
+    "abrir": 3.95,
+    "ampliar": 8.7,
+    "scroll": 3.36,
+    "salto": 3.79,
+    "zoom": 11.04,
+    "gigante": 4541.37
    },
    "p90": {
-    "pasar": 7.45,
-    "abrir": 9.55,
-    "ampliar": 23.46
+    "pasar": 7.29,
+    "abrir": 10.32,
+    "ampliar": 23.64
    },
    "malas": {
     "pasar": [
@@ -2230,16 +2230,16 @@ window.ARENA_INTERACTIVIDAD = {
     ]
    },
    "notas": {
-    "pasar": 0.9904,
+    "pasar": 0.9909,
     "abrir": 1.0,
-    "ampliar": 0.9604,
+    "ampliar": 0.9633,
     "scroll": 1.0,
     "salto": 1.0,
     "zoom": 1.0,
-    "gigante": 0.3678
+    "gigante": 0.4949
    },
-   "abrir": 0.92,
-   "zoom1000": 3.64,
+   "abrir": 1.07,
+   "zoom1000": 3.79,
    "estados": {
     "scroll": "ok",
     "zoom": "ok",
