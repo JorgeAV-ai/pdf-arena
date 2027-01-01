@@ -64,8 +64,13 @@ def ronda(semilla):
 def unanimes(jueces, paginas, lector=None):
     """Las páginas en las que coinciden, de dos en dos, todos los jueces que no son de la familia de ese lector."""
     js = [j for j in reales.JUECES if j != reales.FAMILIA.get(lector)]
-    return [q for q in paginas if q not in DISCUTIDAS and all(q in jueces[a] and q in jueces[b] and reales.coinciden(jueces[a][q], jueces[b][q])
-                                                               for a, b in itertools.combinations(js, 2))]
+    hechas = jueces.setdefault("parejas", {})       # cada pareja se compara una vez, que se pregunta por todos los jueces
+
+    def juntos(a, b, q):
+        if (a, b, q) not in hechas:
+            hechas[a, b, q] = q in jueces[a] and q in jueces[b] and reales.coinciden(jueces[a][q], jueces[b][q])
+        return hechas[a, b, q]
+    return [q for q in paginas if q not in DISCUTIDAS and all(juntos(a, b, q) for a, b in itertools.combinations(js, 2))]
 
 
 def _plan(semilla):
