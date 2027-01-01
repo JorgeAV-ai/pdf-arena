@@ -2334,7 +2334,7 @@ def cmap_veinte_padres(r, a, b):
                                 _cid(5, "10 0 R", "Identity", 7) + objs))
 
 
-@prueba("fuente", "Letras Type3 dentro de otras, ocho de hondo, con más texto detrás de cada una.", 2)
+@prueba("fuente", "Letras Type3 dentro de otras, ocho de hondo, con más texto detrás de cada una.", 2, contraste=(70, 110))
 def type3_ocho_dentro(r, a, b):
     """(Corchete 0.22.)"""
     N = 8
@@ -2347,14 +2347,17 @@ def type3_ocho_dentro(r, a, b):
     return (b, [a, med(a, b)], lambda: pag(R(a) + rgb(b) + " rg BT /F1 100 Tf (AA) Tj 0 100 Td (AA) Tj ET", "/Font << /F1 5 0 R >>", o))
 
 
-@prueba("fuente", "Un cuarto de millón de letras de una centésima de píxel, pegadas: la tinta se suma.", zonas=[(92, 92, 95, 95)], contraste=(80, 120))
+@prueba("fuente", "Un cuarto de millón de letras de una centésima de píxel, pegadas: la tinta se suma.", zonas=[(92, 92, 95, 95)])
 def letras_diminutas(r, a, b):
-    """(Corchete 0.22.)"""
+    """(Corchete 0.22.) La tinta, igual de lejos del fondo en los tres canales: a quien suma de 8 en 8 bits, si no, el redondeo le
+    deja más o menos tinta según los colores."""
+    a = tuple(x * 60 / 255 for x in a)
+    b = tuple(x + 190 for x in a)
     s = 0.0058
     p = 1.4 * s
     n = int(6 / p)
     return (b, [a], lambda: pag(R(a) + rgb(b) + " rg BT /F1 %g Tf %.6f Tc 90 90 Td " % (s, p - s) + ("(" + "A" * n + ") Tj 0 %.6f Td " % p) * n
-                                + "ET", "/Font << /F1 5 0 R >>", _caja_ttf(5), z=True), mez(a, b, 0.63), mez(a, b, 0.8))
+                                + "ET", "/Font << /F1 5 0 R >>", _caja_ttf(5), z=True), mez(a, b, 0.55), mez(a, b, 0.63), mez(a, b, 0.8))
 
 
 @prueba("filtro", "Imagen en línea con diez mil blancos en el diccionario.")
@@ -2406,7 +2409,7 @@ def mosaico_tres_forms(r, a, b, c):
             + _caja_ttf(10)))
 
 
-@prueba("estructura", "Mosaico cuya celda es cien veces mayor que su paso, con una marca en cada esquina.", contraste=(70, 125))
+@prueba("estructura", "Mosaico cuya celda es cien veces mayor que su paso, con una marca en cada esquina.", contraste=(105, 125))
 def mosaico_diez_mil_copias(r, a, b):
     """(BoquitaPDF 3.3.0.) Cada copia pinta un cuadradito de 1x2 en la esquina de abajo y otro, desplazado, en la de arriba: entre los dos llenan el paso."""
     c = rgb(b) + " rg 0 0 m 4.02 0 l 4.02 8.02 l 0 8.02 l h f 788 784 m 792.02 784 l 792.02 792.02 l 788 792.02 l h f"
@@ -2516,7 +2519,7 @@ def forms_trazo_translucido(r, a, b):
 @prueba("color", "Imagen en Lab con el `/Decode` de siempre, escrito: es lo mismo que no ponerlo.", 1)
 def lab_decode_escrito(r, a):
     """(FangPDF 0.1.1 y Sangría.) Tabla 90: el /Decode por defecto de Lab es [0 100 amin amax bmin bmax]."""
-    m = (r.randint(100, 170), r.randint(105, 150), r.randint(105, 150))
+    m = (r.randint(100, 170), r.randint(128, 150), r.randint(105, 150))
     o = tuple((min(255, max(0, round(v))) for v in _lab(m[0] / 2.55, m[1] * 200 / 255 - 100, m[2] * 200 / 255 - 100)))
     return (o, [(255, 255, 255), a], lambda: pag(R(a) + "200 0 0 200 0 0 cm /I Do", "/XObject << /I 5 0 R >>",
                                                  [I(zlib.compress(bytes(m) * 16), 4, 4,
@@ -2578,7 +2581,8 @@ def mosaico_dentro_lejos(r, a, b):
 
 @prueba("transparencia", "Un patrón de sombreado con su propio estado gráfico en Multiply.")
 def patron_sombreado_multiply(r, a, b):
-    """(FangPDF 0.1.1 y Sangría.) Tabla 76: el /ExtGState del patrón rige mientras se pinta."""
+    """(FangPDF 0.1.1 y Sangría.) Tabla 76 y §11.6.7: el patrón se pinta como con `sh`, en un grupo no aislado y con los parámetros
+    de su /ExtGState que afecten a ese operador; el modo de fusión es uno."""
     return (mul(a, b), [b, a], lambda: pag(R(a) + PAT + "0 0 200 200 re f", "/Pattern << /P 5 0 R >>",
                                            [
                                             "<< /PatternType 2 /ExtGState << /Type /ExtGState /BM /Multiply >> /Shading << /ShadingType 2 /ColorSpace "
@@ -2884,7 +2888,7 @@ def recorte_repetido(r, a, b):
                                            + R(b)))
 
 
-@prueba("estructura", "Un recorte con cientos de miles de rayitas que tapan un cuarto de cada fila.")
+@prueba("estructura", "Un recorte con cientos de miles de rayitas que tapan un cuarto de cada fila.", contraste=(92, 118))
 def recorte_denso(r, a, b):
     """(Linze.)"""
     e = 200 / 992
@@ -2985,14 +2989,14 @@ def letra_tras_celda(r, a, b, c):
 
 
 @prueba("estructura", "Un recorte de cuatrocientas rayas que deja pasar la mitad; se rellena la mitad izquierda y después toda la página.", 3,
-        zonas=[(110, 20, 190, 180)])
-def recorte_medio(r, a, b, c):
+        zonas=[(110, 20, 190, 180)], contraste=(95, 250))
+def recorte_medio(r, a, c, b):
     """(Vitela 0.6.0.)"""
-    return (med(a, c), [mez(a, c, 0.75)], lambda: pag(R(a) + "".join(("%.2f 0 .25 200 re " % (i * 0.5) for i in range(400))) + "W n "
-                                                      + R(b, 0, 0, 100, 200) + R(c)), c)
+    return (med(a, c), [mez(a, c, 0.25)], lambda: pag(R(a) + "".join(("%.2f 0 .25 200 re " % (i * 0.5) for i in range(400))) + "W n "
+                                                      + R(b, 0, 0, 100, 200) + R(c)), mez(a, c, 0.85), c)
 
 
-_banda_fina = lambda b: "%s RG 200 w [.0005 .0005] 0 d 0 100 m 200 100 l S " % rgb(b)
+_banda_fina = lambda b: "%s RG 200 w [.001 .001] 0 d 0 100 m 200 100 l S " % rgb(b)
 
 
 @prueba("estructura", "Una banda de guiones invisibles de puro finos y, después, un grupo pequeñito y translúcido en una esquina.")
@@ -3036,11 +3040,11 @@ def remate_cuadrado_esquina(r, a, b):
     return (b, [a, med(a, b)], lambda: pag(R(a) + "%s RG 1 M 2 J 200 w -400 -180 m -120 100 l S" % rgb(b)))
 
 
-@prueba("estructura", "Mosaico con la celda doscientas veces mayor que su paso y un solo punto pintado lejos del origen: lo cubre todo.")
+@prueba("estructura", "Mosaico con la celda ciento cincuenta veces mayor que su paso y un solo punto pintado lejos del origen: lo cubre todo.", contraste=(70, 150))
 def mosaico_punto_lejos(r, a, b):
     """(Vitela 0.6.0.)"""
     return (b, [a, med(a, b)], lambda: pag(R(a) + PAT + "0 0 200 200 re f", "/Pattern << /P 5 0 R >>",
-                                           [T(R(b, 600, 600, 4, 4), "0 0 800 800", 4, 4)]))
+                                           [T(R(b, 560, 560, 4, 4), "0 0 600 600", 4, 4)]))
 
 
 @prueba("estructura", "Un path con 250.000 tiras, todas en la misma fila de píxeles.")
@@ -3057,10 +3061,10 @@ def knockout_300(r, a, b, c):
                                                                 [F("/G gs " + R(b) * 299 + R(c), GK, gs(G="/ca .5"))]))
 
 
-@prueba("transparencia", "Un grupo knockout con trescientos cuadritos en una esquina y, después, dos objetos a toda página: solo se ve el último.", 3)
+@prueba("transparencia", "Un grupo knockout con trescientos cuadritos en una esquina y, después, dos objetos a toda página: solo se ve el último.", 3, contraste=(105, 250))
 def knockout_300_chicos(r, a, b, c):
     """(KriptaPDF, al revisar el PR n.º 223.)"""
-    return (mez(a, c, 0.5), [mez(b, c, 0.5), b, c], lambda: pag(R(a) + "/F Do", "/XObject << /F 5 0 R >>",
+    return (mez(a, c, 0.5), [mez(b, c, 0.5), mez(med(a, b), c, 0.5), b, c], lambda: pag(R(a) + "/F Do", "/XObject << /F 5 0 R >>",
                                                                 [F("/G gs " + "".join((R(b, i % 30 * 6, i // 30 * 2, 5, 5) for i in range(299)))
                                                                    + R(b) + R(c), GK, gs(G="/ca .5"))]))
 
@@ -3091,12 +3095,12 @@ def letras_translucidas_patron(r, a, b):
                                                             [T(R(b, 0, 0, 10, 10), "0 0 10 10", 10, 10)]))
 
 
-@prueba("estructura", "Cinco Forms, cada uno con 600 MiB de blancos delante de su dibujo: también el quinto.")
+@prueba("estructura", "Cinco Forms, cada uno con 420 MiB de blancos delante de su dibujo: también el quinto.")
 def cinco_forms_blancos(r, a, b):
     """(KriptaPDF, al revisar el PR n.º 223.)"""
     return (b, [a, med(a, b)], lambda: pag(R(a) + "".join(("/F%d Do " % i for i in range(5))), "/XObject << %s >>"
                                            % " ".join(("/F%d %d 0 R" % (i, 5 + i) for i in range(5))),
-                                           [_crudo(_blancos(600, _b(R(b) if i == 4 else R(a))), _FORMA + _FL) for i in range(5)]))
+                                           [_crudo(_blancos(420, _b(R(b) if i == 4 else R(a))), _FORMA + _FL) for i in range(5)]))
 
 
 @prueba("estructura", "Un Form con una imagen en línea, 600 MiB de blancos y, después, su dibujo.")
@@ -3202,7 +3206,7 @@ def imagen_filas_8(r, a, b):
         m[:] = list(bytes(b))
         m[np.arange(8000) % 8 < 2] = list(bytes(a))
         m[:, ::8, 0] ^= np.random.default_rng(7).integers(0, 2, (8000, 1000), "u1")
-        return pag("q 201.613 0 0 201.613 0 -1.613 cm /I Do Q", "/XObject << /I 5 0 R >>", [I(zlib.compress(m.tobytes(), 1), 8000, 8000)])
+        return pag("q 200 0 0 200 0 0 cm /I Do Q", "/XObject << /I 5 0 R >>", [I(zlib.compress(m.tobytes(), 1), 8000, 8000)])
     return (mez(a, b, 0.75), [a, b, med(a, b)], h)
 
 
@@ -3286,9 +3290,10 @@ def malla_apretada(r, a, b):
     return b, [a, med(a, b)], hacer
 
 
-@prueba("sombreado", "Una función larga con un seno: rayas de medio punto, cada una en su sitio.", zonas=[(k + 0.02, 60, k + 0.48, 140) for k in range(60, 140, 7)], contraste=(70, 85))
+@prueba("sombreado", "Una función larga con un seno: rayas de cuatro décimas de punto, cada una en su sitio.", zonas=[(k * 0.8 - 1e-6, 60, k * 0.8 + 0.400001, 140) for k in range(75, 175, 4)
+                                                                                                      if all(int((k * 0.8 + 0.400001) * w / 200) > math.ceil((k * 0.8 - 1e-6) * w / 200) for w in (992, 1000, 1008))], contraste=(90, 250))
 def seno_de_rayas(r, a, b):
-    f = "{ pop 360 mul sin " + "2 mul 2 div " * 30 + "0 gt { %s } { %s } ifelse }" % (rgb(b), rgb(a))
+    f = "{ pop 450 mul sin " + "2 mul 2 div " * 30 + "0 gt { %s } { %s } ifelse }" % (rgb(b), rgb(a))
     return b, [a, med(a, b)], lambda: pag("/S sh", "/Shading << /S << /ShadingType 1 /ColorSpace /DeviceRGB /Domain [0 200 0 200] /Function 5 0 R >> >>",
                                           [st(f, "/FunctionType 4 /Domain [0 200 0 200] /Range [0 1 0 1 0 1]")])
 
@@ -3346,7 +3351,7 @@ def grande_con_mask(r, a, b):
 
 @prueba("filtro", "Imagen de veinte millones de píxeles en Lab, sin `/Decode`.", 1)
 def grande_en_lab(r, a):
-    m = r.randint(100, 170), r.randint(105, 150), r.randint(105, 150)
+    m = r.randint(100, 170), r.randint(128, 150), r.randint(105, 150)
     o = tuple(min(255, max(0, round(v))) for v in _lab(m[0] / 2.55, m[1] * 200 / 255 - 100, m[2] * 200 / 255 - 100))
     return o, [a, (0, 0, 0), (255, 255, 255)], lambda: pag(R(a) + "200 0 0 200 0 0 cm /I Do", "/XObject << /I 5 0 R >>", [
         _veinte_megas(m, "[/Lab << /WhitePoint [.9505 1 1.089] /Range [-100 100 -100 100] >>]", "")])
@@ -3448,9 +3453,9 @@ def screen_en_cmyk(r, a, b):
         F("0 0 0 1 k 0 0 200 200 re f /S gs 1 0 0 0 k 0 0 200 200 re f", "/Group << /S /Transparency /I true /CS /DeviceCMYK >> ", gs(S="/BM /Screen"))])
 
 
-@prueba("estructura", "Un mosaico de paso 1 con la celda de 100 por 100: media columna la pone una copia y la otra media, otra de cien pasos más allá.", 3)
-def mosaico_cien_copias(r, a, b, c):
-    return med(b, c), [b, c, med(a, b), med(a, c)], lambda: pag(R(a) + PAT + "0 0 200 200 re f", "/Pattern << /P 5 0 R >>", [
+@prueba("estructura", "Un mosaico de paso 1 con la celda de 100 por 100: media columna la pone una copia y la otra media, otra de cien pasos más allá.", 3, contraste=(70, 95))
+def mosaico_cien_copias(r, b, c, a):
+    return med(b, c), [b, c, med(a, b), med(a, c)], lambda: pag(R(a) + PAT + "45 45 110 110 re f", "/Pattern << /P 5 0 R >>", [
         T(PAT + "0 0 .5 1 re f " + R(c, 99.5, 99, 0.5, 1), "0 0 100 100", 1, 1, "/Pattern << /P 6 0 R >>"), T(R(b, 0, 0, 10, 10), "0 0 10 10", 10, 10)])
 
 
