@@ -31,6 +31,9 @@ def prueba(categoria, desc, colores=2, lejos=25, zonas=None, paginas=None, contr
         if contraste:
             CONTRASTE[f.__name__] = contraste
         if zonas:
+            for x0, y0, x1, y1 in zonas:      # como las recorta conformidad.color_zonas: que no quede ninguna vacía
+                for w in (992, 1000, 1008):
+                    assert int(x1 * w / 200) > math.ceil(x0 * w / 200) and int(w - y0 * w / 200) > math.ceil(w - y1 * w / 200), (f.__name__, x0, w)
             ZONAS[f.__name__] = zonas
         if paginas:
             PAGINAS[f.__name__] = paginas
@@ -2493,7 +2496,7 @@ def patrones_doscientos_dentro(r, a, b):
     return (b, [a], lambda: pag(R(a) + PAT + "0 0 200 200 re f", "/Pattern << /P 5 0 R >>", o))
 
 
-@prueba("transparencia", "Una letra translúcida encima de otra, con veinte letras más entre las dos: el fondo se ve una sola vez.")
+@prueba("transparencia", "Una letra translúcida encima de otra, con veinte letras más entre las dos: el fondo se ve una sola vez.", zonas=[(95, 70, 105, 130)])
 def texto_tapa_lejos(r, a, b):
     """(pdf-common 0.2.0.) §9.3.8, como texto_se_tapa, pero la que se repite está veinte letras antes."""
     I_ = "1 0 0 1 77.76 50 Tm (I) Tj "
