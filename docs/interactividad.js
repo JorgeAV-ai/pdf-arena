@@ -421,7 +421,7 @@ window.ARENA_INTERACTIVIDAD = {
   },
   {
    "id": "pdfcer",
-   "nombre": "pdfcer 0.209.0",
+   "nombre": "pdfcer 0.210.0",
    "nota": "motor propio en Rust (MIT), sin MuPDF ni PDFium",
    "autor": "KenM76",
    "emoji": null
@@ -3016,28 +3016,28 @@ window.ARENA_INTERACTIVIDAD = {
    "dibujo": {}
   },
   "pdfcer": {
-   "inter": 0.6414,
+   "inter": 0.673,
    "ms": {
-    "pasar": 10.41,
-    "abrir": 15.5,
-    "ampliar": 41.12,
-    "scroll": 8.1,
-    "salto": 8.75,
-    "zoom": 35.52,
-    "gigante": 16804.88
+    "pasar": 9.29,
+    "abrir": 11.42,
+    "ampliar": 27.5,
+    "scroll": 7.32,
+    "salto": 8.7,
+    "zoom": 28.71,
+    "gigante": 17889.29
    },
    "p90": {
-    "pasar": 70.22,
-    "abrir": 78.41,
-    "ampliar": 457.14
+    "pasar": 70.28,
+    "abrir": 97.17,
+    "ampliar": 451.4
    },
    "malas": {
     "pasar": [
-     8,
+     1,
      575
     ],
     "abrir": [
-     1,
+     0,
      57
     ],
     "ampliar": [
@@ -3046,26 +3046,22 @@ window.ARENA_INTERACTIVIDAD = {
     ]
    },
    "notas": {
-    "pasar": 0.5748,
-    "abrir": 0.822,
-    "ampliar": 0.4189,
+    "pasar": 0.6138,
+    "abrir": 0.8888,
+    "ampliar": 0.4302,
     "scroll": 1.0,
     "salto": 1.0,
     "zoom": 1.0,
-    "gigante": 0.0
+    "gigante": 0.0372
    },
-   "abrir": 10.24,
-   "zoom1000": 8.75,
+   "abrir": 15.7,
+   "zoom1000": 8.7,
    "estados": {
     "scroll": "ok",
     "zoom": "ok",
     "gigante": "ok"
    },
-   "dibujo": {
-    "gigante": {
-     "motivo": "La letra diminuta del cuadro testigo de texto sale demasiado clara o no sale (densidad de tinta 0.00 de la correcta): no dibuja el texto pequeño"
-    }
-   }
+   "dibujo": {}
   },
   "pedefeitor": {
    "inter": 0.9203,
