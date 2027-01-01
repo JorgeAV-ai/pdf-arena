@@ -379,7 +379,7 @@ window.ARENA_INTERACTIVIDAD = {
   },
   {
    "id": "lince",
-   "nombre": "Lince 0.1.0",
+   "nombre": "Linze 0.1.0",
    "nota": "motor propio en Rust, solo biblioteca estándar",
    "autor": "Guamusti",
    "emoji": null
@@ -2714,20 +2714,20 @@ window.ARENA_INTERACTIVIDAD = {
    "dibujo": {}
   },
   "lince": {
-   "inter": 0.9947,
+   "inter": 0.9951,
    "ms": {
-    "pasar": 1.69,
-    "abrir": 4.03,
-    "ampliar": 7.84,
-    "scroll": 1.25,
-    "salto": 2.41,
-    "zoom": 6.61,
-    "gigante": 549.39
+    "pasar": 1.7,
+    "abrir": 3.89,
+    "ampliar": 7.35,
+    "scroll": 1.12,
+    "salto": 2.46,
+    "zoom": 6.73,
+    "gigante": 590.84
    },
    "p90": {
-    "pasar": 6.12,
-    "abrir": 11.3,
-    "ampliar": 22.17
+    "pasar": 6.03,
+    "abrir": 10.88,
+    "ampliar": 21.9
    },
    "malas": {
     "pasar": [
@@ -2744,16 +2744,16 @@ window.ARENA_INTERACTIVIDAD = {
     ]
    },
    "notas": {
-    "pasar": 0.9855,
+    "pasar": 0.9861,
     "abrir": 1.0,
-    "ampliar": 0.9931,
+    "ampliar": 0.9944,
     "scroll": 1.0,
     "salto": 1.0,
     "zoom": 1.0,
     "gigante": 1.0
    },
-   "abrir": 1.75,
-   "zoom1000": 2.41,
+   "abrir": 1.24,
+   "zoom1000": 2.37,
    "estados": {
     "scroll": "ok",
     "zoom": "ok",
