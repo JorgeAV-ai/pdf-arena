@@ -351,7 +351,7 @@ window.ARENA_INTERACTIVIDAD = {
   },
   {
    "id": "fangpdf",
-   "nombre": "FangPDF 0.1.2",
+   "nombre": "FangPDF 0.1.4",
    "nota": "derivado de Sangría, en Blood",
    "autor": "JorgeAV-ai",
    "emoji": null
@@ -2536,20 +2536,20 @@ window.ARENA_INTERACTIVIDAD = {
    "dibujo": {}
   },
   "fangpdf": {
-   "inter": 0.9998,
+   "inter": 0.9999,
    "ms": {
-    "pasar": 1.51,
-    "abrir": 2.75,
-    "ampliar": 4.56,
-    "scroll": 1.23,
-    "salto": 2.12,
-    "zoom": 4.26,
-    "gigante": 334.67
+    "pasar": 1.67,
+    "abrir": 2.9,
+    "ampliar": 5.55,
+    "scroll": 1.7,
+    "salto": 2.62,
+    "zoom": 6.22,
+    "gigante": 316.51
    },
    "p90": {
-    "pasar": 4.07,
-    "abrir": 6.53,
-    "ampliar": 12.67
+    "pasar": 4.19,
+    "abrir": 6.55,
+    "ampliar": 13.14
    },
    "malas": {
     "pasar": [
@@ -2566,7 +2566,7 @@ window.ARENA_INTERACTIVIDAD = {
     ]
    },
    "notas": {
-    "pasar": 0.9991,
+    "pasar": 0.9997,
     "abrir": 1.0,
     "ampliar": 1.0,
     "scroll": 1.0,
@@ -2574,8 +2574,8 @@ window.ARENA_INTERACTIVIDAD = {
     "zoom": 1.0,
     "gigante": 1.0
    },
-   "abrir": 1.04,
-   "zoom1000": 2.1,
+   "abrir": 1.06,
+   "zoom1000": 2.62,
    "estados": {
     "scroll": "ok",
     "zoom": "ok",
