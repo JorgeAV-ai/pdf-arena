@@ -360,6 +360,14 @@ Antes de la ronda completa, el usuario pidió sacar de los PRs todo lo que se pu
 - **Comprobado** con la semilla 82004: MuPDF, Xpdf, Ghostscript y pdf.js aciertan las 96; PDFium y Poppler, 93; PDFKit, 86.
 - **Qué separan** (misma semilla): goPDF, Teseo, Legio, Centollo y COBOL PDF, 96; Fiuu-Boom, 93; Darkline y ZigZagPdf, 92; Sangría y Churro, 90; H1st0ry, BoquitaPDF y Reader Core, 88; Parrocha, 85; LaminaPDF y PDFinitivo, 81; KriptaPDF, 80; Solstice, 78; Cota PDF, 77; kret, 55; Anacleto, 25. Solstice, Sangría, Churro y Darkline acertaban las 224 anteriores.
 
+### La respuesta que rellenaba un hueco (1-1-2027, PR n.º 218)
+
+En las ocho páginas con `largo`, la curva con `v` e `y` y el triángulo que sale de su primer punto van en el mismo path y giran al revés: donde se pisan, la regla no nula da cero y queda una rendija sin pintar. Nuestra respuesta enderezaba cada contorno por su lado (`_derecho`) y la rellenaba. Es tan fina que las medias no la notaban, pero la comparación con detalle suspendió por ella a Fiuu-Boom 0.10.0 en la página 244, que estaba bien.
+
+- **Comprobado** con seis semillas de los dos lados: los siete maduros dejan la rendija y todos se acercan a la respuesta nueva (MuPDF y pdf.js, de 0,07 y 0,06 % de bloques distintos a 0,00).
+- **No cambia ningún resultado publicado**: en esas páginas solo tenían `detalle` GoodhartPDF y OnlyOffice, y con la respuesta nueva siguen cayendo en las mismas, por otros defectos.
+- `paginas_corrientes.py medir --paginas N…` (se cuentan desde 0) repite a un lector solo las páginas corregidas, con su semilla y su programa de siempre.
+
 ### El ruido que contaba como «ok» (24-12-2026)
 
 Corchete (PR n.º 56) no sabe leer el infinito: devuelve ruido, con las medidas de una carta vertical. Contaba como «ok» y le daba 3 de las 16: el infinito no tiene testigo ni N/A por distancia (hay políticas legítimas que quedan lejos), y al no coincidir las medidas con las de la respuesta, la diferencia salía vacía. Ahora un dibujo que no tiene las medidas de la página, con un píxel de margen, es N/A (`otras_medidas`, en `arena.py`). Vueltos a juzgar los 35 lectores anteriores: no cambia ninguno.

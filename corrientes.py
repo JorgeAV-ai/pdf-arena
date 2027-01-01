@@ -1938,8 +1938,9 @@ class Escena:
         a, b, d = (red(r.uniform(6, 12)), red(r.uniform(10, 20))), (red(r.uniform(82, 92)), red(r.uniform(12, 25))), (red(r.uniform(40, 60)), red(r.uniform(80, 92)))
         e, f = (red(r.uniform(85, 95)), red(r.uniform(60, 80))), (red(r.uniform(8, 14)), red(r.uniform(70, 85)))
         ops.append(f"{self.pon_color(c2)} {nums(*a)} m {nums(*b)} l {nums(*e, *d)} v {nums(*f, *a)} y h {nums(red(a[0] - 8), red(a[1] + 60))} l {nums(red(a[0] + 12), red(a[1] + 70))} l f")
-        self.lienzo.pinta(self.zona([_derecho(np.concatenate([[a, b], bezier(b, b, e, d), bezier(d, f, a, a)])),
-                                     _derecho([a, (a[0] - 8, a[1] + 60), (a[0] + 12, a[1] + 70)])], m), c2)
+        # giran al revés: donde se pisan, la regla no nula da cero y queda un hueco (hasta el 1-1-2027 se daba por relleno)
+        self.lienzo.pinta(self.zona([np.concatenate([[a, b], bezier(b, b, e, d), bezier(d, f, a, a)]),
+                                     np.array([a, (a[0] - 8, a[1] + 60), (a[0] + 12, a[1] + 70)])], m), c2)
         # abajo, tres textos; al tercero lo tapa una barra
         for i, (x, y, c) in enumerate(((-92, -40, c3), (4, -40, c2), (-92, -88, c1))):
             ops.append(f"BT {nums(x, y)} Td {self.pon_color(c)} {self.cadena(t[i])} Tj ET")
