@@ -134,8 +134,8 @@ LINCE_COMMIT = '2f7a1aba18131a40adf886c850ff18f59998ae06'
 # pdfcer: cargo install descarga el adaptador y el motor de la misma revisión (la etiqueta v0.209.0).
 # Se compila con --features benchmark-testing: el adaptador lleva dentro Noto Sans CJK Regular (OFL-1.1).
 PDFCER_COMMIT = '92a14605555cb2dbd15e4ddbc630353b80ba13dd'
-# Etiqueta de GraimitoPDF que se compila (ver compilar), commit 8225222; su binario `graimito` ya es el adaptador.
-GRAIMITO_TAG = 'v0.1.7'
+# Etiqueta de GraimitoPDF que se compila (ver compilar), commit d62c09c; su binario `graimito` ya es el adaptador.
+GRAIMITO_TAG = 'v0.1.8'
 # Etiqueta de Tizona que se compila (ver compilar), commit 80fd121; su binario `tizona` ya es el adaptador.
 TIZONA_TAG = 'v0.1.3'
 # Commit de PelicanoPDF que se compila (ver compilar), la 0.6.1; su binario `pelicanopdf` ya es el adaptador.
