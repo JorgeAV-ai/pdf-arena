@@ -8,7 +8,7 @@ de la misma colección pública con la semilla de la ronda, que no se publica ha
   python3 medir/sorpresa.py detalle --semilla N                 # el último paso de `nueva`, suelto
   python3 medir/sorpresa.py tabla
 
-No se elige ni se quita ningún PDF a mano. Solo cuentan las páginas en las que los cuatro jueces de reales.py están de acuerdo
+No se elige ni se quita ningún PDF a mano (solo DISCUTIDAS, por lo que dice la norma). Solo cuentan las páginas en las que los cuatro jueces de reales.py están de acuerdo
 (los otros tres, para un juez y para los motores hechos con su código), porque no hay tiempo de mirar a ojo las dudosas. Se comparan también con
 detalle (fino.py), como los de reales.py y con sus mismas reglas. La velocidad no cuenta: para eso está internet.py.
 
@@ -39,6 +39,12 @@ OUT = os.path.join(arena.RAIZ, "out", "sorpresa")
 ZIPS = 30       # por internet.POR_ZIP, 600 documentos
 
 
+# Las páginas en las que los jueces coinciden y otra lectura de la norma también vale. Casi no hace falta: lo dudoso se cae solo.
+DISCUTIDAS = {
+    "0562840|1": "pinta con la tinta `All`: la norma manda a la vez no usar su color alternativo y usarlo siempre en una pantalla (8.6.6.4)",
+}
+
+
 FIJA = internet.SEMILLA  # la de la lista de internet.py, que `ronda` cambia
 
 
@@ -56,8 +62,8 @@ def ronda(semilla):
 def unanimes(jueces, paginas, lector=None):
     """Las páginas en las que coinciden, de dos en dos, todos los jueces que no son de la familia de ese lector."""
     js = [j for j in reales.JUECES if j != reales.FAMILIA.get(lector)]
-    return [q for q in paginas if all(q in jueces[a] and q in jueces[b] and reales.coinciden(jueces[a][q], jueces[b][q])
-                                      for a, b in itertools.combinations(js, 2))]
+    return [q for q in paginas if q not in DISCUTIDAS and all(q in jueces[a] and q in jueces[b] and reales.coinciden(jueces[a][q], jueces[b][q])
+                                                               for a, b in itertools.combinations(js, 2))]
 
 
 def _plan(semilla):
@@ -161,7 +167,15 @@ def ultimos():
     if not os.path.exists(RESULTADOS):
         return {}
     with open(RESULTADOS) as f:
-        return {r["lector"]: r for r in sorted(map(json.loads, f), key=lambda r: r["fecha"])}
+        res = {r["lector"]: r for r in sorted(map(json.loads, f), key=lambda r: r["fecha"])}
+    for r in res.values():      # las que se apartan después de medir: se descuentan a quien las fallaba
+        for q in DISCUTIDAS.keys() & r["fallos"].keys():
+            c = r["fallos"].pop(q)
+            r["cuenta"][c] -= 1
+            r["juzgadas"] -= 1
+            if not r["cuenta"][c]:
+                del r["cuenta"][c]
+    return res
 
 
 def publicar(semillas):

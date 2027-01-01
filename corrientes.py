@@ -1843,12 +1843,15 @@ class Escena:
         mp = tuple(round(v, 5) for v in (math.cos(g), math.sin(g), -math.sin(g), math.cos(g))) + (red(m[4] + r.uniform(-4, 4)), red(m[5] + r.uniform(-4, 4)))
         if clase == 3:                          # el agujero, un cuadrado de media celda de lado, en el centro
             q, u = red(paso[0] * 0.46), red(paso[0] * 0.27)
-            fig = [rect(0, 0, *paso), rect(u, u, q, q)]
-            cont = f"{self.pon_color(c, rec=rec)} {nums(0, 0, *paso)} re {nums(u, u, q, q)} re f*"
+            # la celda se sale un poco del paso: si solo se tocan, el suavizado deja una rayita en la junta, y que se note
+            # lo bastante para suspender depende de los colores que salgan (MuPDF y PDFium, con una semilla sí y con otra no)
+            b = red(paso[0] * 0.03)
+            caja = (-b, -b, red(paso[0] + b), red(paso[1] + b))
+            cont = f"{self.pon_color(c, rec=rec)} {nums(-b, -b, red(paso[0] + 2 * b), red(paso[1] + 2 * b))} re {nums(u, u, q, q)} re f*"
             c0 = self.color([self.fondo, c])
             self.ops.append(f"q {self.cm(m)} {self.pon_color(c0)} {path} f Q")
             self.lienzo.pinta(self.zona(pol, m), c0)
-            self.ops.append(f"q /Pattern cs {self.recurso('/Pattern', self._patron(mp, (0, 0, *paso), paso, cont, rec))} scn {self.cm(m)} {path} f Q")
+            self.ops.append(f"q /Pattern cs {self.recurso('/Pattern', self._patron(mp, caja, paso, cont, rec))} scn {self.cm(m)} {path} f Q")
             if self.mal:
                 self.lienzo.pinta(self.zona(pol, m), c)
             else:                               # celdas que se tocan: cada muestra, en la suya
